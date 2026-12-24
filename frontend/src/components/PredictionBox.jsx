@@ -1,34 +1,57 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import api from '../services/api'
-import { cricketBtn, cricketBtnOutline } from '../components/ui'
-import { bucketLabel } from '../utils/scorecard'
 import { toast } from 'react-hot-toast'
 
+const BUCKETS = [
+  { value: '0-5', label: '0–5', sub: 'Low' },
+  { value: '6-10', label: '6–10', sub: 'Steady' },
+  { value: '11+', label: '11+', sub: 'Big Over' },
+]
+
 export default function PredictionBox({ matchId, user }) {
-  const [buckets, setBuckets] = useState([
-    { value: '0-5', label: '0-5', selected: false },
-    { value: '6-10', label: '6-10', selected: false },
-    { value: '11+', label: '11+', selected: false },
-  ])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [myPrediction, setMyPrediction] = useState(null)
   const [overLocked, setOverLocked] = useState(false)
+  const [target, setTarget] = useState({ innings: 1, over: 1 })
 
-  useEffect(() => {
-    fetchMyPrediction()
-  }, [matchId, user?.id])
-
-  const fetchMyPrediction = async () => {
+  const fetchPredictionState = useCallback(async () => {
     if (!user?.id) return
     try {
-      const res = await api.get(`/matches/${matchId}/predictions`, {
-        // This endpoint doesn't exist yet, but we'll handle it
+      const [scoreRes, matchRes] = await Promise.all([
+        api.get(`/matches/${matchId}/scorecard`),
+        api.get(`/matches/${matchId}`),
+      ])
+      const scorecard = scoreRes.data
+      const match = matchRes.data
+      const innings = scorecard.currentInnings || 1
+      const over = scorecard.currentOver || 1
+      setTarget({ innings, over })
+
+      const lockedOvers = match?.lockedOvers || []
+      setOverLocked(lockedOvers.includes(`${innings}-${over}`))
+
+      const predRes = await api.get(`/matches/${matchId}/predictions`, {
+        params: { innings, over },
       })
+      const list = Array.isArray(predRes.data) ? predRes.data : []
+      setMyPrediction(list[0] || null)
     } catch (err) {
-      // Predictions for over endpoint not implemented yet, skip
+      console.error('Failed to load prediction state', err)
     }
-  }
+  }, [matchId, user?.id])
+
+  useEffect(() => {
+    fetchPredictionState()
+    const timer = setInterval(fetchPredictionState, 5000)
+    return () => clearInterval(timer)
+  }, [fetchPredictionState])
+
+  useEffect(() => {
+    const handleScored = () => fetchPredictionState()
+    window.addEventListener('krikbuzz-prediction-scored', handleScored)
+    return () => window.removeEventListener('krikbuzz-prediction-scored', handleScored)
+  }, [fetchPredictionState])
 
   const submitPrediction = async (bucket) => {
     if (!user?.id) {
@@ -43,17 +66,11 @@ export default function PredictionBox({ matchId, user }) {
     setLoading(true)
     setError('')
     try {
-      // We need to know current innings and over - fetch from scoreboard
-      const scoreRes = await api.get(`/matches/${matchId}/scorecard`)
-      const scorecard = scoreRes.data
-
       const res = await api.post(`/matches/${matchId}/predictions`, {
-        innings: scorecard.currentInnings,
-        over: scorecard.currentOver,
+        innings: target.innings,
+        over: target.over,
         bucket,
       })
-
-      setBuckets((b) => b.map((b) => ({ ...b, selected: b.value === bucket })))
       setMyPrediction(res.data)
       toast.success('Prediction saved!')
     } catch (err) {
@@ -66,44 +83,60 @@ export default function PredictionBox({ matchId, user }) {
   }
 
   return (
-    <div className="card">
-      <h2 className="font-semibold text-cricket-light mb-3">Predict Next Over</h2>
+    <div className="glass-card animate-slide-up">
+      <div className="flex items-center justify-between gap-2 mb-3.5">
+        <h2 className="card-title">Predict Over</h2>
+        <span className="text-[11px] font-medium text-emerald-200/80 bg-white/5 border border-white/10 px-2 py-0.5 rounded-full tabular-nums">
+          Inn {target.innings} • Ov {target.over}
+        </span>
+      </div>
 
       {error && (
-        <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm mb-3">
+        <div role="alert" className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs mb-3">
           {error}
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-2 mb-3">
-        {buckets.map((b) => (
-          <button
-            key={b.value}
-            onClick={() => submitPrediction(b.value)}
-            disabled={loading || overLocked}
-            className={`cricket-btn-outline py-3 text-sm font-bold ${b.selected ? 'bg-cricket-green border-cricket-green' : ''}`}
-          >
-            {bucketLabel(b.value)}
-          </button>
-        ))}
+      <div className="grid grid-cols-3 gap-2">
+        {BUCKETS.map((b) => {
+          const isSelected = myPrediction?.bucket === b.value
+          return (
+            <button
+              key={b.value}
+              type="button"
+              onClick={() => submitPrediction(b.value)}
+              disabled={loading || overLocked || !!myPrediction}
+              className={`rounded-xl py-3 px-2 border text-center transition-all duration-150 ${
+                isSelected
+                  ? 'bg-emerald-500 border-emerald-300 text-emerald-950 shadow-md shadow-emerald-950/40'
+                  : 'bg-black/25 border-white/15 text-white hover:border-emerald-400/60 hover:bg-emerald-500/10 disabled:opacity-45 disabled:cursor-not-allowed'
+              }`}
+            >
+              <div className="text-sm font-extrabold leading-tight">{b.label}</div>
+              <div className={`text-[10px] mt-0.5 ${isSelected ? 'text-emerald-950/75 font-semibold' : 'text-white/45'}`}>
+                {b.sub}
+              </div>
+            </button>
+          )
+        })}
       </div>
 
-      {myPrediction && (
-        <div className="pt-3 border-t border-white/10">
-          <div className="text-xs text-cricket-green font-medium mb-1">
-            ✓ Your prediction: {bucketLabel(myPrediction.bucket)}
-          </div>
+      {myPrediction ? (
+        <div className="mt-3 pt-3 border-t border-white/10 flex items-center justify-between text-xs">
+          <span className="text-emerald-300 font-semibold">
+            ✓ Locked: {myPrediction.bucket} runs
+          </span>
           {myPrediction.points != null && (
-            <div className="text-xs text-cricket-light/70">
-              Points earned: {myPrediction.points}
-            </div>
+            <span className="text-amber-300 font-bold">+{myPrediction.points} pts</span>
           )}
         </div>
-      )}
-
-      {!myPrediction && !error && (
-        <p className="text-xs text-cricket-light/50 text-center">
-          Predict how many runs will be scored in the upcoming over
+      ) : overLocked ? (
+        <p className="mt-3 text-xs text-amber-300/90 text-center bg-amber-500/10 border border-amber-400/20 rounded-lg py-1.5">
+          Over in progress — predictions locked
+        </p>
+      ) : (
+        <p className="mt-3 text-[11px] text-white/45 text-center">
+          Exact bucket: <span className="text-emerald-300 font-medium">10 pts</span> • Adjacent: <span className="text-emerald-300 font-medium">3 pts</span>
         </p>
       )}
     </div>
