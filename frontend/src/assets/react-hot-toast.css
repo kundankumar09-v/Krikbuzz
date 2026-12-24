@@ -1,0 +1,143 @@
+/*
+ * react-hot-toast styles (vendored locally)
+ *
+ * react-hot-toast v2.x does not ship a CSS file in the npm package,
+ * so the styles are copied here instead of importing
+ * `react-hot-toast/dist/react-hot-toast.css`.
+ */
+
+.hot-toast {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  width: -moz-available;
+  width: stretch;
+  box-sizing: border-box;
+}
+
+.hot-toast--top-center {
+  top: 0;
+  left: 50%;
+  transform: translatex(-50%);
+}
+
+.hot-toast--top-right {
+  top: 0;
+  right: 0;
+}
+
+.hot-toast--top-left {
+  top: 0;
+  left: 0;
+}
+
+.hot-toast--bottom-center {
+  bottom: 0;
+  left: 50%;
+  transform: translatex(-50%);
+}
+
+.hot-toast--bottom-right {
+  bottom: 0;
+  right: 0;
+}
+
+.hot-toast--bottom-left {
+  bottom: 0;
+  left: 0;
+}
+
+.hot-toast > * {
+  box-sizing: border-box;
+  pointer-events: auto;
+  border-radius: 10px;
+  padding: 16px;
+  margin: 0 0 12px 0;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-width: 300px;
+  max-width: 400px;
+  word-break: break-all;
+  text-align: left;
+  background: #1c1c1e;
+  box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
+}
+
+.hot-toast > * [data-type="success"] {
+  background: #34c759;
+}
+
+.hot-toast > * [data-type="error"] {
+  background: #fb503b;
+}
+
+.hot-toast > * [data-type="loading"] {
+  background: #958bff;
+}
+
+.hot-toast > * [data-type="info"] {
+  background: #5c7cfa;
+}
+
+.hot-toast__icon,
+.hot-toast [data-icon],
+.toast-icon {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  margin-right: 12px;
+  flex-shrink: 0;
+}
+
+.hot-toast button,
+.hot-toast__close,
+.toast-close {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0 0 0 12px;
+  color: #fff;
+  opacity: 0.6;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.hot-toast button:hover,
+.hot-toast__close:hover,
+.toast-close:hover {
+  opacity: 1;
+}
+
+@keyframes hotToastShow {
+  0% {
+    transform: translate3d(0, -40px, 0);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes hotToastHide {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -40px, 0);
+    opacity: 0;
+  }
+}
+
+.hot-toast > *[data-visible="true"] {
+  animation: hotToastShow 300ms cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
+}
+
+.hot-toast > *[data-visible="false"] {
+  animation: hotToastHide 400ms ease forwards;
+}

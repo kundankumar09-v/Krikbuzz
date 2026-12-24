@@ -10,7 +10,7 @@ export const useBalls = (matchId, since = 0) => {
       const response = await api.get(`/matches/${matchId}/balls`, {
         params: { since },
       })
-      setBalls(response.data)
+      setBalls(response.data?.balls || [])
     } catch (error) {
       console.error('Failed to fetch balls', error)
     } finally {

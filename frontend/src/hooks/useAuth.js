@@ -1,30 +1,29 @@
 import { useStore } from '../store/useStore'
+import api from '../services/api'
 
 export const useAuth = () => {
   const { token, user, setAuth, logout } = useStore()
 
-  const login = async (email, password, name) => {
-    const response = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, name }),
-    })
-    if (!response.ok) throw new Error('Login failed')
-    const data = await response.json()
-    setAuth(data.token, data.user)
-    return data
+  const login = async (email, password) => {
+    try {
+      const response = await api.post('/auth/login', { email, password })
+      const data = response.data
+      setAuth(data.token, data.user)
+      return data
+    } catch (err) {
+      throw new Error(err.response?.data?.error || 'Login failed')
+    }
   }
 
   const signup = async (email, password, name) => {
-    const response = await fetch('/api/auth/signup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, name }),
-    })
-    if (!response.ok) throw new Error('Signup failed')
-    const data = await response.json()
-    setAuth(data.token, data.user)
-    return data
+    try {
+      const response = await api.post('/auth/signup', { email, password, name })
+      const data = response.data
+      setAuth(data.token, data.user)
+      return data
+    } catch (err) {
+      throw new Error(err.response?.data?.error || 'Signup failed')
+    }
   }
 
   return {

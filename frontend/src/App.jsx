@@ -1,7 +1,6 @@
-import { useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { toast } from 'react-hot-toast'
-import 'react-hot-toast/dist/react-hot-toast.css'
+import { Toaster } from 'react-hot-toast'
+import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
 import MatchCenter from './pages/MatchCenter'
 import { useStore } from './store/useStore'
@@ -11,13 +10,29 @@ function App() {
 
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-cricket-dark">
-        <div className="fixed top-0 right-0 z-50">
-          {toast()}
-        </div>
+      <div className="min-h-screen">
+        <Toaster
+          position="top-right"
+          toastOptions={{
+            style: {
+              background: '#0d2b22',
+              color: '#ecfdf5',
+              border: '1px solid rgba(52, 211, 153, 0.25)',
+              borderRadius: '12px',
+              fontSize: '13px',
+            },
+          }}
+        />
         <Routes>
-          <Route path="/login" element={token ? <Navigate to="/" replace /> : <LoginPage />} />
-          <Route path="/" element={token ? <MatchCenter /> : <Navigate to="/login" replace />} />
+          {/* Public landing page with login/signup */}
+          <Route path="/" element={<HomePage />} />
+          <Route path="/login" element={token ? <Navigate to="/match" replace /> : <LoginPage />} />
+
+          {/* Protected match centre */}
+          <Route path="/match" element={token ? <MatchCenter /> : <Navigate to="/" replace />} />
+
+          {/* Catch-all */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
     </BrowserRouter>
