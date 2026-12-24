@@ -1,8 +1,20 @@
+# Dependencies
 node_modules/
-.env
-dist/
-build/
-*.log
-.DS_Store
 frontend/node_modules/
 backend/node_modules/
+
+# Environment
+.env
+
+# Build output
+dist/
+build/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+
+# AI development directories
+.swarm/

@@ -2,9 +2,11 @@
 
 A real-time cricket match centre with AI commentary, predictions, fan chat, and "Ask the match" Q&A.
 
+**Repo:** https://github.com/kundankumar09-v/Krikbuzz.git
+
 ## Architecture
 
-- **Backend:** Spring Boot 3.x, Java 17, MongoDB, Native WebSockets
+- **Backend:** Node.js + Express, MongoDB (Mongoose), Native WebSockets (`ws`)
 - **Frontend:** React 18, Vite, Tailwind CSS
 - **LLM:** NVIDIA NIM (OpenAI-compatible chat completions)
 - **Auth:** JWT Bearer tokens with FAN / ADMIN roles
@@ -13,14 +15,13 @@ A real-time cricket match centre with AI commentary, predictions, fan chat, and 
 
 ```
 krikbuzz-live/
-├── backend/           # Spring Boot application
+├── backend/           # Express + MongoDB API + WebSocket hub
 ├── frontend/          # React + Vite + Tailwind
 └── README.md
 ```
 
 ## Prerequisites
 
-- Java 17+
 - Node.js 18+
 - MongoDB (local or Atlas)
 - NVIDIA API key (for LLM features)
@@ -30,13 +31,22 @@ krikbuzz-live/
 ```bash
 cd backend
 
-# Set environment variables
-export JWT_SECRET=your-secret-key-min-32-chars
-export NVIDIA_API_KEY=your-nvidia-api-key
-export SPRING_DATA_MONGODB_URI=mongodb://localhost:27017/krikbuzz
+# Copy env example
+cp .env.example .env
 
-# Build and run
-./mvnw spring-boot:run
+# Edit .env with your values:
+#   MONGODB_URI=mongodb://localhost:27017/krikbuzz
+#   JWT_SECRET=your-secret-key-min-32-chars
+#   NVIDIA_API_KEY=your-nvidia-api-key
+
+# Install dependencies
+npm install
+
+# Run in development
+npm run dev
+
+# Or production
+npm start
 ```
 
 Backend runs on `http://localhost:8080`.
@@ -59,22 +69,23 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 | `POST /api/auth/signup` | POST | Public | `{email, password, name}` → `{token, user}` |
 | `POST /api/auth/login` | POST | Public | `{email, password}` → `{token, user}` |
 | `GET /api/matches` | GET | Bearer | List all matches |
-| `GET /api/matches/{id}` | GET | Bearer | Get match details |
-| `GET /api/matches/{id}/balls?since=<seq>` | GET | Bearer | Balls after seq |
-| `GET /api/matches/{id}/scorecard` | GET | Bearer | Current scorecard |
+| `GET /api/matches/:id` | GET | Bearer | Get match details |
+| `GET /api/matches/:id/balls?since=<seq>` | GET | Bearer | Balls after seq |
+| `GET /api/matches/:id/scorecard` | GET | Bearer | Current scorecard |
 | `WS /ws?matchId=<id>&since=<seq>&token=<jwt>` | WS | Token in query | Real-time ball feed with replay |
-| `POST /api/matches/{id}/predictions` | POST | Bearer (FAN) | `{innings, over, bucket}` |
-| `GET /api/matches/{id}/predictions?innings=&over=` | GET | Bearer | User's predictions for an over |
-| `GET /api/matches/{id}/leaderboard` | GET | Bearer | Prediction leaderboard |
-| `POST /api/matches/{id}/chat` | POST | Bearer (FAN) | `{text}` - rate limited, AI moderated |
-| `POST /api/matches/{id}/ask` | POST | Bearer | `{question}` → `{answer}` |
-| `POST /api/matches/{id}/simulate` | POST | Bearer (ADMIN) | Trigger ball simulation |
+| `POST /api/matches/:id/predictions` | POST | Bearer (FAN) | `{innings, over, bucket}` |
+| `GET /api/matches/:id/predictions?innings=&over=` | GET | Bearer | User's predictions for an over |
+| `GET /api/matches/:id/leaderboard` | GET | Bearer | Prediction leaderboard |
+| `POST /api/matches/:id/chat` | POST | Bearer (FAN) | `{text}` - rate limited, AI moderated |
+| `POST /api/matches/:id/ask` | POST | Bearer | `{question}` → `{answer}` |
+| `POST /api/matches/:id/simulate` | POST | Bearer (ADMIN) | Trigger ball simulation |
+| `POST /api/matches/:id/innings-summary` | POST | Bearer | AI-generated innings summary (G2) |
 
 ## Core Features
 
 ### M1 - Auth & Roles
 - JWT-based auth with password hashing (BCrypt)
-- FAN and ADMIN roles enforced server-side via `@PreAuthorize`
+- FAN and ADMIN roles enforced server-side via middleware
 - `/simulate` is admin-only
 
 ### M2 - Live Feed
@@ -83,21 +94,21 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 - Replay via `GET /balls?since=<seq>`
 
 ### M3 - Realtime
-- WebSocket fan-out at `/ws` — every ball to every connected fan
+- WebSocket fan-out at `/ws` — every ball to every connected fan within 1 second
 - Reconnecting clients send `since=<seq>` and receive missed balls in order before live ones
-- Target: < 1 second delivery
+- Native `ws` library for WebSocket server
 
 ### M4 - Predictions
 - Fans predict run bucket (0-5, 6-10, 11+) before each over
-- Locked when the over starts (server-enforced)
+- Locked when the over starts (server-enforced via `lockedOvers`)
 - One prediction per fan per over (MongoDB unique index)
 - Scored after the over: 10 for exact bucket, 3 for adjacent, 0 otherwise
 - Live leaderboard
 
 ### M5 - Fan Chat
-- Real-time chat per match via WebSocket
-- Rate limit: 5 messages per 10 seconds per user
-- AI moderation via NVIDIA NIM — abuse blocked with HTTP 422
+- Real-time chat per match via WebSocket broadcast
+- Rate limit: 5 messages per 10 seconds per user (in-memory tracker)
+- AI moderation via NVIDIA NIM — abuse blocked with HTTP 422/429
 
 ### M6 - AI Features
 - **Ball commentary:** One line per ball, generated asynchronously (non-blocking) from ball data only
@@ -106,20 +117,30 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 - Provider: NVIDIA NIM (configurable model)
 
 ### M7 - Product Quality
-- Mobile-first responsive UI
+- Mobile-first responsive UI (Tailwind CSS)
 - Loading, empty, and error states
-- Keyboard navigation and ARIA support
+- Keyboard navigation and ARIA-friendly components
+
+### G2 - Innings Summary
+- AI-generated 3-bullet highlight summary when an innings ends
+- Endpoint: `POST /api/matches/:id/innings-summary`
 
 ## Ball Simulator
 
-An always-live demo match (`id: demo`) runs with `@Scheduled` — at least one ball every 3 seconds, looping forever through innings.
+An always-live demo match (`id: demo`) runs with `setInterval` — at least one ball every 3 seconds, looping forever through innings.
 
 ## Testing
 
 ```bash
 cd backend
-./mvnw test
+npm test
 ```
+
+Uses Jest + Supertest + mongodb-memory-server for integration tests.
+
+## Git
+
+Remote: `https://github.com/kundankumar09-v/Krikbuzz.git`
 
 ## License
 
