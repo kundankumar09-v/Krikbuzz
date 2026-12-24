@@ -1,19 +1,22 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const User = require('../models/User');
-
-const JWT_SECRET = process.env.JWT_SECRET || 'krikbuzz-super-secret-key-change-in-production-min-32-chars';
-const JWT_EXPIRATION = process.env.JWT_EXPIRATION || '86400000';
+const { generateToken } = require('../config/jwt');
 
 // Signup
 router.post('/signup', async (req, res) => {
   try {
-    const { email, password, name } = req.body;
+    const email = (req.body.email || '').trim().toLowerCase();
+    const password = req.body.password || '';
+    const name = (req.body.name || '').trim();
 
     if (!email || !password || !name) {
       return res.status(400).json({ error: 'Email, password, and name are required' });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
 
     const existing = await User.findOne({ email });
@@ -32,11 +35,7 @@ router.post('/signup', async (req, res) => {
 
     await user.save();
 
-    const token = jwt.sign(
-      { userId: user._id, email: user.email, role: user.role },
-      JWT_SECRET,
-      { expiresIn: parseInt(JWT_EXPIRATION) }
-    );
+    const token = generateToken(user);
 
     res.json({
       token,
@@ -48,6 +47,9 @@ router.post('/signup', async (req, res) => {
       },
     });
   } catch (err) {
+    if (err.code === 11000) {
+      return res.status(400).json({ error: 'Email already registered' });
+    }
     console.error('Signup error:', err);
     res.status(500).json({ error: 'Signup failed' });
   }
@@ -56,7 +58,8 @@ router.post('/signup', async (req, res) => {
 // Login
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const email = (req.body.email || '').trim().toLowerCase();
+    const password = req.body.password || '';
 
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
@@ -72,11 +75,7 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    const token = jwt.sign(
-      { userId: user._id, email: user.email, role: user.role },
-      JWT_SECRET,
-      { expiresIn: parseInt(JWT_EXPIRATION) }
-    );
+    const token = generateToken(user);
 
     res.json({
       token,
