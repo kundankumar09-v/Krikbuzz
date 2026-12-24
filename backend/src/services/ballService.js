@@ -1,7 +1,6 @@
 const Ball = require('../models/Ball');
-const Match = require('../models/Match');
 const { generateBallCommentary } = require('./aiService');
-const { broadcastBall, replayBalls } = require('./wsService');
+const { broadcastBall, broadcastCommentary, broadcastWicket } = require('./wsService');
 
 async function saveBall(matchId, innings, over, ballNumber, isLegal, runs, wicket, batsman, bowler, nonStriker) {
   // Get next sequence number
@@ -41,19 +40,30 @@ async function saveBall(matchId, innings, over, ballNumber, isLegal, runs, wicke
   };
   broadcastBall(matchId, ballDto);
 
+  // Push notification event for wickets
+  if (ballDto.wicket) {
+    broadcastWicket(matchId, ballDto);
+  }
+
   // Generate AI commentary asynchronously (non-blocking)
-  generateBallCommentary(ball).then((commentary) => {
-    ball.commentary = commentary;
-    ball.save().catch(console.error);
-  }).catch(console.error);
+  generateBallCommentary(ball)
+    .then(async (commentary) => {
+      if (!commentary) return;
+      ball.commentary = commentary;
+      await ball.save();
+      broadcastCommentary(matchId, ball.seq, commentary);
+    })
+    .catch((err) => console.error('Commentary generation error:', err.message));
 
   return ball;
 }
 
 async function getBallsAfter(matchId, since) {
-  const query = since ? { matchId, seq: { $gt: parseInt(since) } } : { matchId };
-  const balls = await Ball.find(query).sort({ seq: 1 }).lean();
-  return balls;
+  const parsed = since !== undefined ? parseInt(since, 10) : 0;
+  const query = !Number.isNaN(parsed) && parsed > 0
+    ? { matchId, seq: { $gt: parsed } }
+    : { matchId };
+  return Ball.find(query).sort({ seq: 1 }).lean();
 }
 
 module.exports = { saveBall, getBallsAfter };

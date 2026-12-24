@@ -5,26 +5,43 @@ function calculateOvers(balls) {
   return parseFloat(`${whole}.${remainder}`);
 }
 
-function calculateRunRate(runs, overs) {
+function cricketOversToDecimal(overs) {
   if (!overs || overs <= 0) return 0;
-  return Math.round((runs / overs) * 100) / 100;
+  const whole = Math.floor(overs);
+  const balls = Math.round((overs - whole) * 10);
+  return whole + balls / 6;
+}
+
+function calculateRunRate(runs, overs, legalBallsCount) {
+  let trueOvers;
+  if (typeof legalBallsCount === 'number') {
+    trueOvers = legalBallsCount / 6;
+  } else {
+    trueOvers = cricketOversToDecimal(overs);
+  }
+  if (!trueOvers || trueOvers <= 0) return 0;
+  return Math.round((runs / trueOvers) * 100) / 100;
 }
 
 function getScorecard(balls, match) {
-  const totalRuns = balls.reduce((sum, b) => sum + (b.runs || 0), 0);
-  const totalWickets = balls.filter(b => b.wicket).length;
-  const overs = calculateOvers(balls);
-  const runRate = calculateRunRate(totalRuns, overs);
+  const currentInnings = match?.currentInnings || (balls.length ? balls[balls.length - 1].innings : 1);
+  const inningsBalls = balls.filter(b => b.innings === currentInnings);
+  const scopedBalls = inningsBalls.length > 0 ? inningsBalls : balls;
 
-  const currentInnings = match?.currentInnings || 1;
-  const currentOver = match?.currentOver || 1;
+  const totalRuns = scopedBalls.reduce((sum, b) => sum + (b.runs || 0), 0);
+  const totalWickets = scopedBalls.filter(b => b.wicket).length;
+  const legalBalls = scopedBalls.filter(b => b.isLegal).length;
+  const overs = calculateOvers(scopedBalls);
+  const runRate = calculateRunRate(totalRuns, overs, legalBalls);
 
-  // Count balls in current over
+  const currentOver = match?.currentOver || (scopedBalls.length ? scopedBalls[scopedBalls.length - 1].over : 1);
+
+  // Count legal balls bowled in the current over
   let ballsInCurrentOver = 0;
-  for (let i = balls.length - 1; i >= 0; i--) {
-    if (balls[i].over === currentOver && balls[i].innings === currentInnings) {
-      ballsInCurrentOver++;
-    } else {
+  for (let i = scopedBalls.length - 1; i >= 0; i--) {
+    if (scopedBalls[i].over === currentOver && scopedBalls[i].innings === currentInnings) {
+      if (scopedBalls[i].isLegal) ballsInCurrentOver++;
+    } else if (scopedBalls[i].over < currentOver) {
       break;
     }
   }
@@ -46,11 +63,21 @@ function bucketForRuns(totalRuns) {
   return '11+';
 }
 
+const BUCKET_ORDER = { '0-5': 0, '6-10': 1, '11+': 2 };
+
 function scorePrediction(predicted, actual) {
   if (predicted === actual) return 10;
-  const pair = new Set([predicted, actual]);
-  if (pair.equals(new Set(['0-5', '6-10'])) || pair.equals(new Set(['6-10', '11+']))) return 3;
+  const pIdx = BUCKET_ORDER[predicted];
+  const aIdx = BUCKET_ORDER[actual];
+  if (pIdx === undefined || aIdx === undefined) return 0;
+  if (Math.abs(pIdx - aIdx) === 1) return 3;
   return 0;
 }
 
-module.exports = { calculateOvers, calculateRunRate, getScorecard, bucketForRuns, scorePrediction };
+module.exports = {
+  calculateOvers,
+  calculateRunRate,
+  getScorecard,
+  bucketForRuns,
+  scorePrediction,
+};
