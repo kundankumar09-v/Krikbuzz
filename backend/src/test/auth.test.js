@@ -13,16 +13,20 @@ beforeAll(async () => {
   process.env.JWT_SECRET = 'test-secret-key-min-32-chars-long';
   await mongoose.connect(process.env.MONGODB_URI);
 
-  const User = require('../src/models/User');
-  const authRouter = require('../src/routes/auth');
+  const User = require('../models/User');
+  const authRouter = require('../routes/auth');
   app = express();
   app.use(express.json());
   app.use('/api/auth', authRouter);
 });
 
 afterAll(async () => {
-  await mongoose.connection.close();
-  await mongod.stop();
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.connection.close();
+  }
+  if (mongod) {
+    await mongod.stop();
+  }
 });
 
 test('POST /api/auth/signup creates user', async () => {

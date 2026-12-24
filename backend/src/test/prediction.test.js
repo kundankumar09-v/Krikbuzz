@@ -16,11 +16,11 @@ beforeAll(async () => {
   process.env.JWT_SECRET = 'test-secret-key-min-32-chars-long';
   await mongoose.connect(process.env.MONGODB_URI);
 
-  const User = require('../src/models/User');
-  const Match = require('../src/models/Match');
-  const authRouter = require('../src/routes/auth');
-  const predictionRouter = require('../src/routes/predictions');
-  const { authenticate } = require('../src/middleware/auth');
+  const User = require('../models/User');
+  const Match = require('../models/Match');
+  const authRouter = require('../routes/auth');
+  const predictionRouter = require('../routes/predictions');
+  const { authenticate } = require('../middleware/auth');
 
   // Create admin user
   const admin = new User({
@@ -64,8 +64,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await mongoose.connection.close();
-  await mongod.stop();
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.connection.close();
+  }
+  if (mongod) {
+    await mongod.stop();
+  }
 });
 
 test('POST /api/matches/demo/predictions creates prediction', async () => {

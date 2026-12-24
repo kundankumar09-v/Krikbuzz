@@ -12,14 +12,18 @@ beforeAll(async () => {
   process.env.JWT_SECRET = 'test-secret-key-min-32-chars-long';
   await mongoose.connect(process.env.MONGODB_URI);
 
-  const healthRouter = require('../src/routes/health');
+  const healthRouter = require('../routes/health');
   app = express();
   app.use('/api/health', healthRouter);
 });
 
 afterAll(async () => {
-  await mongoose.connection.close();
-  await mongod.stop();
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.connection.close();
+  }
+  if (mongod) {
+    await mongod.stop();
+  }
 });
 
 test('GET /api/health returns status ok', async () => {
