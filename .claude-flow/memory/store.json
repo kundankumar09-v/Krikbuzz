@@ -1,0 +1,59 @@
+{
+  "entries": {
+    "cmd-1797912918988": {
+      "key": "cmd-1797912918988",
+      "value": "{\"command\":\"cd \\\"C:\\\\Users\\\\vkund\\\\OneDrive\\\\Desktop\\\\Krikbuzz\\\" && Get-ChildItem -Path . -Recurse -Depth 2 2>$null | Select-String -Pattern \\\"terminal\\\" -SimpleMatch\",\"exitCode\":127,\"success\":false}",
+      "namespace": "commands",
+      "storedAt": "2026-12-22T04:15:18.988Z",
+      "lastAccessed": "2026-12-22T04:15:18.988Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-21T04:15:18.988Z"
+    },
+    "cmd-1797912995247": {
+      "key": "cmd-1797912995247",
+      "value": "{\"command\":\"cd \\\"C:\\\\Users\\\\vkund\\\\OneDrive\\\\Desktop\\\\Krikbuzz/frontend\\\" && vite 2>&1 &\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-22T04:16:35.247Z",
+      "lastAccessed": "2026-12-22T04:16:35.247Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-21T04:16:35.247Z"
+    },
+    "cmd-1797913110812": {
+      "key": "cmd-1797913110812",
+      "value": "{\"command\":\"cd \\\"C:\\\\Users\\\\vkund\\\\OneDrive\\\\Desktop\\\\Krikbuzz\\\" && find . -name \\\"*.log\\\" -o -name \\\"terminal*\\\" -o -name \\\"*.output\\\" 2>/dev/null | head -20\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-22T04:18:30.812Z",
+      "lastAccessed": "2026-12-22T04:18:30.812Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-21T04:18:30.812Z"
+    },
+    "cmd-1797913169564": {
+      "key": "cmd-1797913169564",
+      "value": "{\"command\":\"cd \\\"C:\\\\Users\\\\vkund\\\\OneDrive\\\\Desktop\\\\Krikbuzz/frontend\\\" && timeout 5 npm run dev 2>&1 || true\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-22T04:19:29.564Z",
+      "lastAccessed": "2026-12-22T04:19:29.564Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-21T04:19:29.564Z"
+    },
+    "cmd-1797913204724": {
+      "key": "cmd-1797913204724",
+      "value": "{\"command\":\"cd \\\"C:\\\\Users\\\\vkund\\\\OneDrive\\\\Desktop\\\\Krikbuzz/frontend\\\" && npx tsc --noEmit 2>&1 | head -100\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-22T04:20:04.724Z",
+      "lastAccessed": "2026-12-22T04:20:04.724Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-21T04:20:04.724Z"
+    },
+    "cmd-1797913383412": {
+      "key": "cmd-1797913383412",
+      "value": "{\"command\":\"cd \\\"C:\\\\Users\\\\vkund\\\\OneDrive\\\\Desktop\\\\Krikbuzz/backend\\\" && timeout 5 npm run dev 2>&1 || true\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-22T04:23:03.412Z",
+      "lastAccessed": "2026-12-22T04:23:03.412Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-21T04:23:03.412Z"
+    }
+  },
+  "version": "3.0.0"
+}
