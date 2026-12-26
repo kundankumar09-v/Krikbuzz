@@ -2,7 +2,7 @@ const ChatMessage = require('../models/ChatMessage');
 const User = require('../models/User');
 const { moderateChat } = require('./aiService');
 const { broadcastChat } = require('./wsService');
-const { isRateLimited, recordMessage } = require('../middleware/rateLimiter');
+const { consumeMessageSlot } = require('../middleware/rateLimiter');
 
 async function getMessages(matchId, limit = 50) {
   const messages = await ChatMessage.find({ matchId, moderated: true })
@@ -29,10 +29,9 @@ async function sendMessage(matchId, userId, text) {
     return { status: 400, body: { error: 'Message must be 500 characters or fewer' } };
   }
 
-  if (isRateLimited(userId)) {
+  if (!await consumeMessageSlot(userId)) {
     return { status: 429, body: { error: 'Rate limit exceeded. Max 5 messages per 10 seconds.' } };
   }
-  recordMessage(userId);
 
   const user = await User.findById(userId).select('name').lean();
   if (!user) {

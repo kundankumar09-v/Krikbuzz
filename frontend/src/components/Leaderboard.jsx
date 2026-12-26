@@ -49,7 +49,10 @@ export default function Leaderboard({ matchId }) {
   }
 
   return (
-    <div className="glass-card animate-slide-up">
+    <div
+      data-testid="leaderboard"
+      className="glass-card animate-slide-up"
+    >
       <div className="flex items-center justify-between mb-3">
         <h2 className="card-title">Leaderboard</h2>
         <span className="text-[11px] text-white/40">{entries.length} ranked</span>

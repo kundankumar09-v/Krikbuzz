@@ -1,11 +1,14 @@
 const Ball = require('../models/Ball');
+const MatchCounter = require('../models/MatchCounter');
 const { generateBallCommentary } = require('./aiService');
 const { broadcastBall, broadcastCommentary, broadcastWicket } = require('./wsService');
 
+const pendingCommentary = new Set();
+
 async function saveBall(matchId, innings, over, ballNumber, isLegal, runs, wicket, batsman, bowler, nonStriker) {
-  // Get next sequence number
-  const lastBall = await Ball.findOne({ matchId }).sort({ seq: -1 });
-  const seq = lastBall ? lastBall.seq + 1 : 1;
+  // Atomically get next sequence number (safe across concurrent requests and multiple Node instances)
+  const counter = await MatchCounter.getNextSequence(matchId);
+  const seq = counter;
 
   const ball = new Ball({
     matchId,
@@ -46,16 +49,23 @@ async function saveBall(matchId, innings, over, ballNumber, isLegal, runs, wicke
   }
 
   // Generate AI commentary asynchronously (non-blocking)
-  generateBallCommentary(ball)
+  let commentaryTask;
+  commentaryTask = generateBallCommentary(ball)
     .then(async (commentary) => {
       if (!commentary) return;
       ball.commentary = commentary;
       await ball.save();
       broadcastCommentary(matchId, ball.seq, commentary);
     })
-    .catch((err) => console.error('Commentary generation error:', err.message));
+    .catch((err) => console.error('Commentary generation error:', err.message))
+    .finally(() => pendingCommentary.delete(commentaryTask));
+  pendingCommentary.add(commentaryTask);
 
   return ball;
+}
+
+async function waitForPendingCommentary() {
+  await Promise.all(pendingCommentary);
 }
 
 async function getBallsAfter(matchId, since) {
@@ -66,4 +76,4 @@ async function getBallsAfter(matchId, since) {
   return Ball.find(query).sort({ seq: 1 }).lean();
 }
 
-module.exports = { saveBall, getBallsAfter };
+module.exports = { saveBall, getBallsAfter, waitForPendingCommentary };

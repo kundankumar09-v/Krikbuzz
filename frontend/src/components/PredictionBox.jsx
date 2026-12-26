@@ -83,7 +83,10 @@ export default function PredictionBox({ matchId, user }) {
   }
 
   return (
-    <div className="glass-card animate-slide-up">
+    <div
+      data-testid="prediction-box"
+      className="glass-card animate-slide-up"
+    >
       <div className="flex items-center justify-between gap-2 mb-3.5">
         <h2 className="card-title">Predict Over</h2>
         <span className="text-[11px] font-medium text-emerald-200/80 bg-white/5 border border-white/10 px-2 py-0.5 rounded-full tabular-nums">
@@ -104,6 +107,7 @@ export default function PredictionBox({ matchId, user }) {
             <button
               key={b.value}
               type="button"
+              aria-label={`Predict ${b.label} runs for over ${target.over}`}
               onClick={() => submitPrediction(b.value)}
               disabled={loading || overLocked || !!myPrediction}
               className={`rounded-xl py-3 px-2 border text-center transition-all duration-150 ${
@@ -119,6 +123,15 @@ export default function PredictionBox({ matchId, user }) {
             </button>
           )
         })}
+      </div>
+
+      {/* Prediction Streak / Bonus Hint */}
+      <div className="mt-4 pt-4 border-t border-white/10 flex items-center justify-between text-xs text-white/60">
+        <span className="flex items-center gap-1.5 text-amber-400/90 font-medium">
+          <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+          Streak Bonus: +5 pts for 3 correct overs!
+        </span>
+        <span className="text-emerald-400 font-semibold">Exact: 10 pts</span>
       </div>
 
       {myPrediction ? (

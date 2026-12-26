@@ -19,6 +19,16 @@ const askRoutes = require('./src/routes/ask');
 const simulateRoutes = require('./src/routes/simulate');
 const healthRoutes = require('./src/routes/health');
 const inningsRoutes = require('./src/routes/innings');
+const liveRoutes = require('./src/routes/live');
+
+// Validate required configuration on startup
+const NODE_ENV = process.env.NODE_ENV || 'development';
+const isTestEnv = NODE_ENV === 'test';
+
+// JWT secret validation (fail-fast in non-test environments)
+if (!isTestEnv) {
+  const JWTRun = require('./src/config/jwt'); // Trigger validation
+}
 
 const app = express();
 const server = http.createServer(app);
@@ -41,6 +51,7 @@ app.use('/api/matches', chatRoutes);
 app.use('/api/matches', askRoutes);
 app.use('/api/matches', simulateRoutes);
 app.use('/api/matches', inningsRoutes);
+app.use('/api/live', liveRoutes);
 
 // Initialize WebSocket
 initWebSocket(server);
@@ -53,8 +64,9 @@ connectDB().then(() => {
     console.log(`Krikbuzz Live server running on port ${PORT}`);
   });
 
-  // Start the ball simulator for demo match
-  startSimulator();
+  if (process.env.LIVE_DATA_PROVIDER === 'simulator') {
+    startSimulator();
+  }
 }).catch((err) => {
   console.error('Failed to start server:', err);
   process.exit(1);

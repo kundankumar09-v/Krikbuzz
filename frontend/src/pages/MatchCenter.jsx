@@ -11,14 +11,25 @@ import ChatBox from '../components/ChatBox'
 import AskTheMatch from '../components/AskTheMatch'
 import { useStore } from '../store/useStore'
 
-const MATCH_ID = 'demo'
+function formatFixtureStart(startingAt) {
+  const date = new Date(startingAt)
+  return Number.isNaN(date.getTime())
+    ? 'Start time unavailable'
+    : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
 
 export default function MatchCenter() {
   const { user, logout } = useStore()
+  const [liveMatches, setLiveMatches] = useState([])
+  const [upcomingMatches, setUpcomingMatches] = useState([])
+  const [liveMatchesLoading, setLiveMatchesLoading] = useState(true)
+  const [liveDataError, setLiveDataError] = useState('')
+  const [selectedFixtureId, setSelectedFixtureId] = useState('')
+  const [selectingMatch, setSelectingMatch] = useState(false)
+  const [matchId, setMatchId] = useState('')
   const [lastSeq, setLastSeq] = useState(0)
   const [recentBalls, setRecentBalls] = useState([])
   const [wsConnected, setWsConnected] = useState(false)
-  const [simulating, setSimulating] = useState(false)
   const [summary, setSummary] = useState('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [mobileTab, setMobileTab] = useState('match')
@@ -41,14 +52,69 @@ export default function MatchCenter() {
 
   const wsRef = useRef(null)
   const wsCreatedWithSeq = useRef(0)
+  const wsCreatedForMatch = useRef('')
 
   const handleBallsChange = useCallback((balls) => {
     setRecentBalls(balls)
   }, [])
 
+  const selectLiveMatch = useCallback(async (fixtureId) => {
+    if (!fixtureId) return
+    setSelectedFixtureId(String(fixtureId))
+    setSelectingMatch(true)
+    setLiveDataError('')
+    setMatchId('')
+    setLastSeq(0)
+    setRecentBalls([])
+    setSummary('')
+
+    try {
+      const response = await api.post('/live/matches/select', { fixtureId })
+      setMatchId(String(response.data.matchId))
+    } catch (err) {
+      setLiveDataError(err.response?.data?.error || 'Could not select this live match.')
+    } finally {
+      setSelectingMatch(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    const fetchLiveMatches = async () => {
+      try {
+        const response = await api.get('/live/matches')
+        if (!active) return
+        setLiveMatches(response.data?.matches || [])
+        setUpcomingMatches(response.data?.upcomingMatches || [])
+        setLiveDataError('')
+      } catch (err) {
+        if (!active) return
+        setLiveDataError(err.response?.data?.error || 'Could not load live matches.')
+      } finally {
+        if (active) setLiveMatchesLoading(false)
+      }
+    }
+
+    fetchLiveMatches()
+    const timer = setInterval(fetchLiveMatches, 30000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!selectedFixtureId && liveMatches.length > 0) {
+      selectLiveMatch(liveMatches[0].id)
+    } else if (!liveMatchesLoading && liveMatches.length === 0 && !matchId) {
+      setMatchId('demo')
+    }
+  }, [liveMatches, liveMatchesLoading, selectedFixtureId, matchId, selectLiveMatch])
+
   useEffect(() => {
     // The live WebSocket (and every match API) requires an authenticated session.
-    if (!user) {
+    if (!user || !matchId) {
       setWsConnected(false)
       if (wsRef.current) {
         wsRef.current.close()
@@ -57,7 +123,7 @@ export default function MatchCenter() {
       return
     }
 
-    if (wsRef.current && lastSeq <= wsCreatedWithSeq.current) return
+    if (wsRef.current && wsCreatedForMatch.current === matchId && lastSeq <= wsCreatedWithSeq.current) return
 
     if (wsRef.current) {
       wsRef.current.close()
@@ -65,7 +131,7 @@ export default function MatchCenter() {
     }
 
     const ws = new MatchWebSocket(
-      MATCH_ID,
+      matchId,
       lastSeq,
       (ball) => {
         window.dispatchEvent(new CustomEvent('krikbuzz-ball', { detail: ball }))
@@ -101,12 +167,13 @@ export default function MatchCenter() {
 
     wsRef.current = ws
     wsCreatedWithSeq.current = lastSeq
+    wsCreatedForMatch.current = matchId
 
     return () => {
       ws.close()
       wsRef.current = null
     }
-  }, [user, lastSeq])
+  }, [user, matchId, lastSeq])
 
   // Wicket push notification (bonus)
   useEffect(() => {
@@ -130,22 +197,10 @@ export default function MatchCenter() {
     return () => window.removeEventListener('krikbuzz-wicket', handleWicket)
   }, [notificationEnabled])
 
-  const handleSimulate = async () => {
-    setSimulating(true)
-    try {
-      await api.post(`/matches/${MATCH_ID}/simulate`)
-      toast.success('Simulated next ball')
-    } catch (err) {
-      toast.error(err.response?.data?.error || 'Simulation failed')
-    } finally {
-      setSimulating(false)
-    }
-  }
-
   const handleGenerateSummary = async () => {
     setSummaryLoading(true)
     try {
-      const res = await api.post(`/matches/${MATCH_ID}/innings-summary`)
+      const res = await api.post(`/matches/${matchId}/innings-summary`)
       setSummary(res.data?.summary || 'No summary available')
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to generate summary')
@@ -177,6 +232,23 @@ export default function MatchCenter() {
           </div>
 
           <div className="flex items-center gap-4">
+            <select
+              aria-label="Select live match"
+              value={selectedFixtureId}
+              onChange={(event) => selectLiveMatch(event.target.value)}
+              disabled={liveMatchesLoading || selectingMatch || liveMatches.length === 0}
+              className="input-field max-w-[260px] py-2 text-xs"
+            >
+              <option value="">
+                {liveMatchesLoading ? 'Loading live matches...' : 'No live matches available'}
+              </option>
+              {liveMatches.map((match) => (
+                <option key={match.id} value={match.id}>
+                  {match.name}{match.score ? ` — ${match.score}` : ''}
+                </option>
+              ))}
+            </select>
+
             <div className={`px-4 py-1.5 rounded-full border flex items-center gap-2 transition-all duration-300 ${
               wsConnected ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
             }`}>
@@ -184,20 +256,14 @@ export default function MatchCenter() {
               <span className="text-[10px] font-black uppercase tracking-widest">{wsConnected ? 'Live Connection' : 'Disconnected'}</span>
             </div>
 
-            {user?.role === 'ADMIN' && (
-              <button onClick={handleSimulate} disabled={simulating} className="btn-primary py-2 px-4 text-xs">
-                {simulating ? 'Processing...' : 'Simulate'}
-              </button>
-            )}
-
             <div className="h-8 w-px bg-white/5 mx-2 hidden md:block" />
 
-            <div className="hidden md:flex items-center gap-3">
+            <div className="flex items-center gap-2">
               <div className="text-right">
                 <p className="text-[10px] text-white/40 font-bold uppercase tracking-widest">{user?.name}</p>
                 <button onClick={logout} className="text-[10px] text-emerald-400 font-bold uppercase tracking-widest hover:text-emerald-300 transition-colors">Logout</button>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-emerald-400 font-bold">
+              <div className="w-8 h-8 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-emerald-400 font-bold text-[10px]">
                 {user?.name?.charAt(0).toUpperCase()}
               </div>
             </div>
@@ -207,6 +273,35 @@ export default function MatchCenter() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-[1440px] mx-auto w-full px-3 sm:px-6 py-4 sm:py-6">
+        {!matchId ? (
+          <div className="glass-card max-w-2xl mx-auto mt-10 text-center">
+            <h2 className="card-title mb-3">Live cricket data</h2>
+            <p role={liveDataError ? 'alert' : undefined} className="text-sm text-white/60">
+              {selectingMatch
+                ? 'Connecting to the selected live match...'
+                : liveDataError || (liveMatchesLoading
+                  ? 'Loading current fixtures...'
+                  : upcomingMatches.length > 0
+                    ? 'No matches are live right now. Upcoming fixtures are listed below.'
+                    : 'No live or upcoming fixtures are currently available from the provider.')}
+            </p>
+            {liveDataError.includes('SPORTMONKS_API_TOKEN') && (
+              <p className="mt-3 text-xs text-white/45">
+                Add your SportMonks Cricket API token to backend/.env, then restart the backend.
+              </p>
+            )}
+            {selectedFixtureId && !selectingMatch && (
+              <button
+                type="button"
+                onClick={() => selectLiveMatch(selectedFixtureId)}
+                className="cricket-btn mt-5"
+              >
+                Retry live match
+              </button>
+            )}
+          </div>
+        ) : (
+        <>
         {/* Mobile Tab Switcher */}
         <div className="lg:hidden flex p-1 rounded-2xl bg-white/5 border border-white/10 mb-6 backdrop-blur-md">
           {['match', 'predict', 'chat'].map((tab) => (
@@ -226,7 +321,7 @@ export default function MatchCenter() {
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_390px] gap-8 items-start">
           {/* Primary Column: Scoreboard + Ball Feed + Summary */}
           <div className={`space-y-8 ${mobileTab !== 'match' ? 'hidden lg:block' : 'animate-fade-in'}`}>
-            <Scoreboard matchId={MATCH_ID} recentBalls={recentBalls} />
+            <Scoreboard matchId={matchId} recentBalls={recentBalls} />
             
             <div className="glass-card">
               <div className="flex items-center justify-between mb-6">
@@ -255,7 +350,7 @@ export default function MatchCenter() {
             </div>
 
             <BallFeed
-              matchId={MATCH_ID}
+              matchId={matchId}
               lastSeq={lastSeq}
               setLastSeq={setLastSeq}
               onBallsChange={handleBallsChange}
@@ -265,15 +360,44 @@ export default function MatchCenter() {
           {/* Right Sidebar: Predictions, Leaderboard, Chat, Ask AI */}
           <aside className={`space-y-8 lg:sticky lg:top-28 h-fit ${mobileTab === 'match' ? 'hidden lg:block' : 'animate-fade-in'}`}>
             <div className={`${mobileTab === 'chat' ? 'hidden lg:block' : ''} space-y-8`}>
-              <PredictionBox matchId={MATCH_ID} user={user} />
-              <Leaderboard matchId={MATCH_ID} />
+              <PredictionBox matchId={matchId} user={user} />
+              <Leaderboard matchId={matchId} />
             </div>
             <div className={`${mobileTab === 'predict' ? 'hidden lg:block' : ''} space-y-8`}>
-              <ChatBox matchId={MATCH_ID} user={user} />
-              <AskTheMatch matchId={MATCH_ID} />
+              <ChatBox matchId={matchId} user={user} />
+              <AskTheMatch matchId={matchId} />
             </div>
           </aside>
         </div>
+        </>
+        )}
+        {upcomingMatches.length > 0 && (
+          <section className="glass-card mt-8" aria-labelledby="upcoming-fixtures-title">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-5">
+              <h2 id="upcoming-fixtures-title" className="card-title">Upcoming fixtures</h2>
+              <p className="text-xs text-white/40">Next 7 days · times shown in your local timezone</p>
+            </div>
+            <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {upcomingMatches.map((match) => (
+                <li key={match.id} className="rounded-xl bg-black/20 border border-white/10 p-4">
+                  <p className="text-sm font-semibold text-white">{match.name}</p>
+                  <time
+                    className="block mt-2 text-xs text-white/50"
+                    dateTime={match.startingAt}
+                  >
+                    {formatFixtureStart(match.startingAt)}
+                  </time>
+                  <span className="inline-block mt-3 text-[10px] font-black uppercase tracking-widest text-amber-300">
+                    Upcoming
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-4 text-xs text-white/40">
+              Live controls become available when a fixture starts.
+            </p>
+          </section>
+        )}
       </main>
 
       <footer className="border-t border-white/5 py-12 bg-[#040d0b]/40 mt-12">

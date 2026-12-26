@@ -131,6 +131,8 @@ export default function HomePage() {
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
+                    data-testid="signup-name"
+                    aria-label="Full name"
                     className="input-field"
                     placeholder="Enter your name"
                     disabled={loading}
@@ -145,6 +147,8 @@ export default function HomePage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  data-testid="auth-email"
+                  aria-label="Email address"
                   className="input-field"
                   placeholder="name@example.com"
                   disabled={loading}
@@ -158,6 +162,8 @@ export default function HomePage() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  data-testid="auth-password"
+                  aria-label="Password"
                   className="input-field"
                   placeholder="••••••••"
                   disabled={loading}
@@ -166,6 +172,8 @@ export default function HomePage() {
 
               <button
                 type="submit"
+                data-testid="auth-submit"
+                aria-label={mode === 'login' ? 'Sign in' : 'Create account'}
                 disabled={loading}
                 className="btn-primary w-full py-4 text-base mt-4"
               >
@@ -182,6 +190,8 @@ export default function HomePage() {
               <p className="text-white/40 text-sm">
                 {mode === 'login' ? "Don't have an account?" : "Already have an account?"}
                 <button
+                  data-testid="mode-toggle"
+                  aria-label={mode === 'login' ? 'Switch to sign up' : 'Switch to sign in'}
                   onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}
                   className="ml-2 text-emerald-400 font-bold hover:text-emerald-300 transition-colors"
                 >

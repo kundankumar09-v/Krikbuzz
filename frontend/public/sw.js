@@ -27,18 +27,23 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // API requests: network-first, fall back to cache (offline scorecard/balls)
+  // API requests: network-first, fall back to cache (offline scorecard/balls).
+  // Never cache authenticated responses: they contain one user's data and must
+  // not be served to a different user from a shared offline cache.
   if (url.pathname.startsWith('/api/')) {
+    const isAuthenticated = event.request.headers.get('authorization');
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response.ok && event.request.method === 'GET') {
-            const clone = response.clone();
-            caches.open(API_CACHE).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        })
-        .catch(() => caches.match(event.request).then((cached) => cached || new Response(JSON.stringify({ error: 'offline' }), { status: 503, headers: { 'Content-Type': 'application/json' } })))
+      fetch(event.request).then((response) => {
+        if (
+          response.ok &&
+          event.request.method === 'GET' &&
+          !isAuthenticated
+        ) {
+          const clone = response.clone();
+          caches.open(API_CACHE).then((cache) => cache.put(event.request, clone));
+        }
+        return response;
+      }).catch(() => caches.match(event.request).then((cached) => cached || new Response(JSON.stringify({ error: 'offline' }), { status: 503, headers: { 'Content-Type': 'application/json' } })))
     );
     return;
   }

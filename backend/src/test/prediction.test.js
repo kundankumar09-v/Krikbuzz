@@ -11,7 +11,7 @@ let userId;
 let token;
 
 beforeAll(async () => {
-  mongod = await MongoMemoryServer.create();
+  mongod = await MongoMemoryServer.create({ instance: { port: 0, launchTimeout: 30000 } });
   process.env.MONGODB_URI = mongod.getUri();
   process.env.JWT_SECRET = 'test-secret-key-min-32-chars-long';
   await mongoose.connect(process.env.MONGODB_URI);
@@ -64,6 +64,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  require('../services/pubsub').close();
   if (mongoose.connection.readyState !== 0) {
     await mongoose.connection.close();
   }

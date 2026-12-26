@@ -5,6 +5,9 @@ const { submitPrediction, getMyPredictions } = require('../services/predictionSe
 
 // Submit prediction
 router.post('/:id/predictions', authenticate, async (req, res) => {
+  if (req.user.role !== 'FAN') {
+    return res.status(403).json({ error: 'Fan access required' });
+  }
   try {
     const { innings, over, bucket } = req.body;
     const result = await submitPrediction(req.params.id, req.user._id.toString(), { innings, over, bucket });

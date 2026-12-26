@@ -38,6 +38,7 @@ cp .env.example .env
 #   MONGODB_URI=mongodb://localhost:27017/krikbuzz
 #   JWT_SECRET=your-secret-key-min-32-chars
 #   NVIDIA_API_KEY=your-nvidia-api-key
+#   SPORTMONKS_API_TOKEN=your-sportmonks-api-token
 
 # Install dependencies
 npm install
@@ -50,6 +51,29 @@ npm start
 ```
 
 Backend runs on `http://localhost:8080`.
+
+`npm run dev` starts only the backend; it does not start Redis. For local
+development, start Redis from the repository root with:
+
+```bash
+docker compose up -d redis
+```
+
+The backend connects to `redis://localhost:6379` by default and retries if
+Redis starts later. Without Redis, single-instance chat and WebSocket traffic
+continue in local-memory mode; `/api/health` reports the Redis and rate-limiter
+states. To run the full container stack instead, use `docker compose up --build`.
+Docker Compose reads its substitutions from the repository-root `.env`, not
+`backend/.env`; copy the root `.env.example` and set `JWT_SECRET` and any
+provider keys there before starting the full stack.
+
+Live fixtures and ball-by-ball updates use SportMonks Cricket. Set
+`SPORTMONKS_API_TOKEN` in `backend/.env`; the backend polls the selected live
+fixture every 15 seconds by default. The match centre also lists upcoming
+fixtures for the next 7 days when available. Without a token, it reports that
+live data is not configured rather than showing generated demo data.
+Set `LIVE_DATA_PROVIDER=simulator` only when you intentionally want the demo
+simulator.
 
 ## Frontend Setup
 
@@ -72,6 +96,8 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 | `GET /api/matches/:id` | GET | Bearer | Get match details |
 | `GET /api/matches/:id/balls?since=<seq>` | GET | Bearer | Balls after seq |
 | `GET /api/matches/:id/scorecard` | GET | Bearer | Current scorecard |
+| `GET /api/live/matches` | GET | Bearer | Live fixtures and upcoming fixtures for the next 7 days |
+| `POST /api/live/matches/select` | POST | Bearer | `{fixtureId}` - select a live fixture |
 | `WS /ws?matchId=<id>&since=<seq>&token=<jwt>` | WS | Token in query | Real-time ball feed with replay |
 | `POST /api/matches/:id/predictions` | POST | Bearer (FAN) | `{innings, over, bucket}` |
 | `GET /api/matches/:id/predictions?innings=&over=` | GET | Bearer | User's predictions for an over |
@@ -127,7 +153,9 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 
 ## Ball Simulator
 
-An always-live demo match (`id: demo`) runs with `setInterval` — at least one ball every 3 seconds, looping forever through innings.
+The generated demo simulator is opt-in with `LIVE_DATA_PROVIDER=simulator`.
+Normal startup uses the configured live data provider and does not generate
+synthetic balls.
 
 ## Testing
 

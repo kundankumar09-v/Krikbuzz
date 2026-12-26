@@ -122,7 +122,10 @@ export default function BallFeed({ matchId, lastSeq, setLastSeq, onBallsChange }
   }
 
   return (
-    <div className="glass-card animate-slide-up">
+    <div
+      data-testid="ball-feed"
+      className="glass-card animate-slide-up"
+    >
       <div className="flex items-center justify-between gap-2 mb-4">
         <h2 className="card-title">Ball by Ball</h2>
         <span className="text-xs font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-400/20 px-2.5 py-0.5 rounded-full tabular-nums tracking-wider">
@@ -141,6 +144,7 @@ export default function BallFeed({ matchId, lastSeq, setLastSeq, onBallsChange }
               const badge = outcomeBadge(ball)
               return (
                 <div
+                  data-testid="ball-item"
                   key={ball.seq}
                   className={`flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 rounded-xl border transition-colors ${
                     ball.wicket

@@ -1,94 +1,131 @@
 const Ball = require('../models/Ball');
 const Match = require('../models/Match');
+const MatchCounter = require('../models/MatchCounter');
 const { saveBall } = require('./ballService');
 const { scoreOver } = require('./predictionService');
+const { getNextSequence } = require('./liveDataService');
 
 let demoInterval = null;
-let demoInnings = 1;
-let demoOver = 1;
-let demoLegalBallsInOver = 0;
-let demoInitialized = false;
-let isSimulating = false;
+let demoState = { matchId: 'demo', innings: 1, over: 1, legalBallsInOver: 0, initialized: false };
 
 const batsmen = ['V. Kohli', 'R. Sharma', 'S. Gill', 'S. Yadav', 'H. Pandya'];
 const bowlers = ['J. Bumrah', 'M. Siraj', 'K. Yadav', 'A. Patel', 'S. Thakur'];
 
-async function initDemoMatch() {
-  const matchId = process.env.SIMULATOR_MATCH_ID || 'demo';
+const ALLOWED_SIMULATE_MATCHES = ['demo', 'test-simulate'];
+
+/**
+ * Initialize match state for the simulator
+ * @param {string} matchId - The match to initialize
+ */
+async function initMatchForSimulation(matchId) {
   let match = await Match.findById(matchId);
+
+  // Check if match exists and has correct dataSource
   if (!match) {
     match = new Match({
       _id: matchId,
-      name: 'Demo Match - Krikbuzz Live',
+      name: `Simulated Match - ${matchId}`,
       status: 'LIVE',
       currentInnings: 1,
       currentOver: 1,
       lockedOvers: [],
+      dataSource: 'simulator',
     });
     await match.save();
+  } else if (match.dataSource !== 'simulator') {
+    // Allow simulation only for demo/test matches
+    if (!ALLOWED_SIMULATE_MATCHES.includes(matchId)) {
+      return false;
+    }
   }
 
   // Resume from the last persisted ball so restarts do not duplicate overs/balls
   const lastBall = await Ball.findOne({ matchId }).sort({ seq: -1 }).lean();
   if (lastBall) {
-    demoInnings = lastBall.innings;
-    demoOver = lastBall.over;
+    demoState.innings = lastBall.innings;
+    demoState.over = lastBall.over;
     const legalBalls = await Ball.countDocuments({
       matchId,
-      innings: demoInnings,
-      over: demoOver,
+      innings: demoState.innings,
+      over: demoState.over,
       isLegal: true,
     });
     if (legalBalls >= 6) {
-      demoLegalBallsInOver = 0;
-      demoOver += 1;
-      if (demoOver > 20) {
-        if (demoInnings === 1) {
-          demoInnings = 2;
-          demoOver = 1;
+      demoState.legalBallsInOver = 0;
+      demoState.over += 1;
+      if (demoState.over > 20) {
+        if (demoState.innings === 1) {
+          demoState.innings = 2;
+          demoState.over = 1;
         } else {
-          demoInnings = 1;
-          demoOver = 1;
+          demoState.innings = 1;
+          demoState.over = 1;
         }
       }
     } else {
-      demoLegalBallsInOver = legalBalls;
+      demoState.legalBallsInOver = legalBalls;
     }
 
-    match.currentInnings = demoInnings;
-    match.currentOver = demoOver;
+    match.currentInnings = demoState.innings;
+    match.currentOver = demoState.over;
     await match.save();
+
+    // Initialize the match counter to the last sequence number for existing balls
+    await MatchCounter.findOneAndUpdate(
+      { matchId },
+      { seq: lastBall.seq },
+      { upsert: true }
+    );
   } else {
-    demoInnings = match.currentInnings || 1;
-    demoOver = match.currentOver || 1;
-    demoLegalBallsInOver = 0;
+    demoState.innings = match.currentInnings || 1;
+    demoState.over = match.currentOver || 1;
+    demoState.legalBallsInOver = 0;
+
+    // Initialize counter to 0 for empty matches
+    await MatchCounter.findOneAndUpdate(
+      { matchId },
+      { seq: 0 },
+      { upsert: true }
+    );
   }
 
-  demoInitialized = true;
+  demoState.matchId = matchId;
+  demoState.initialized = true;
+  return true;
 }
 
-async function simulateDemoMatch() {
-  if (isSimulating) return;
-  isSimulating = true;
+async function simulateMatch(matchId) {
+  if (!ALLOWED_SIMULATE_MATCHES.includes(matchId)) {
+    const err = new Error(`Match ${matchId} cannot be simulated - only allowed matches: ${ALLOWED_SIMULATE_MATCHES.join(', ')}`);
+    err.code = 'INVALID_MATCH';
+    throw err;
+  }
 
-  try {
-    const matchId = process.env.SIMULATOR_MATCH_ID || 'demo';
-
-    if (!demoInitialized) {
-      await initDemoMatch();
+  // Initialize if needed
+  if (!demoState.initialized || demoState.matchId !== matchId) {
+    const initialized = await initMatchForSimulation(matchId);
+    if (!initialized) {
+      throw new Error(`Cannot initialize simulation for match ${matchId}`);
     }
+  }
 
+  let innings = demoState.innings;
+  let over = demoState.over;
+  let legalBallsInOver = demoState.legalBallsInOver;
+  let isSimulating = false;
+
+  isSimulating = true;
+  try {
     // Check if innings is over (20 overs per innings)
-    if (demoOver > 20) {
-      if (demoInnings === 1) {
-        demoInnings = 2;
-        demoOver = 1;
-        demoLegalBallsInOver = 0;
+    if (over > 20) {
+      if (innings === 1) {
+        innings = 2;
+        over = 1;
+        legalBallsInOver = 0;
       } else {
-        // Match complete - loop cleanly into a new cycle
-        demoInnings = 1;
-        demoOver = 1;
-        demoLegalBallsInOver = 0;
+        innings = 1;
+        over = 1;
+        legalBallsInOver = 0;
         await Match.findByIdAndUpdate(matchId, {
           currentInnings: 1,
           currentOver: 1,
@@ -99,20 +136,21 @@ async function simulateDemoMatch() {
     }
 
     const random = () => Math.floor(Math.random() * 100);
-    const runs = Math.floor(Math.random() * 7); // 0-6
+    const r = Math.random() * 100;
+    const runs = r < 32 ? 0 : r < 68 ? 1 : r < 80 ? 2 : r < 83 ? 3 : r < 94 ? 4 : 6;
     const wicket = random() < 5; // 5% chance
     const isLegal = random() >= 10; // 90% legal
     const finalRuns = isLegal ? runs : runs + 1; // extra run for wide/no-ball
 
-    const ballNumber = isLegal ? demoLegalBallsInOver + 1 : demoLegalBallsInOver;
+    const ballNumber = isLegal ? legalBallsInOver + 1 : legalBallsInOver;
     const batsman = batsmen[Math.floor(Math.random() * batsmen.length)];
     const bowler = bowlers[Math.floor(Math.random() * bowlers.length)];
     const nonStriker = batsmen[Math.floor(Math.random() * batsmen.length)];
 
     await saveBall(
       matchId,
-      demoInnings,
-      demoOver,
+      innings,
+      over,
       ballNumber,
       isLegal,
       finalRuns,
@@ -123,37 +161,37 @@ async function simulateDemoMatch() {
     );
 
     if (isLegal) {
-      demoLegalBallsInOver += 1;
+      legalBallsInOver += 1;
     }
 
     // Lock the current over as soon as its first ball is bowled
-    const currentOverKey = `${demoInnings}-${demoOver}`;
+    const currentOverKey = `${innings}-${over}`;
     await Match.findByIdAndUpdate(matchId, {
       $addToSet: { lockedOvers: currentOverKey },
-      $set: { currentInnings: demoInnings, currentOver: demoOver },
+      $set: { currentInnings: innings, currentOver: over },
     });
 
     // Score predictions and advance when 6 legal balls complete the over
-    if (demoLegalBallsInOver >= 6) {
+    if (legalBallsInOver >= 6) {
       const overBalls = await Ball.find({
         matchId,
-        innings: demoInnings,
-        over: demoOver,
+        innings,
+        over,
       }).lean();
       const totalRuns = overBalls.reduce((sum, b) => sum + (b.runs || 0), 0);
 
-      await scoreOver(matchId, demoInnings, demoOver, totalRuns);
+      await scoreOver(matchId, innings, over, totalRuns);
 
-      demoLegalBallsInOver = 0;
-      demoOver += 1;
+      legalBallsInOver = 0;
+      over += 1;
 
-      if (demoOver > 20) {
-        if (demoInnings === 1) {
-          demoInnings = 2;
-          demoOver = 1;
+      if (over > 20) {
+        if (innings === 1) {
+          innings = 2;
+          over = 1;
         } else {
-          demoInnings = 1;
-          demoOver = 1;
+          innings = 1;
+          over = 1;
           await Match.findByIdAndUpdate(matchId, {
             lockedOvers: [],
           });
@@ -161,23 +199,48 @@ async function simulateDemoMatch() {
       }
 
       await Match.findByIdAndUpdate(matchId, {
-        $set: { currentInnings: demoInnings, currentOver: demoOver },
+        $set: { currentInnings: innings, currentOver: over },
       });
     }
+
+    // Update state
+    demoState.innings = innings;
+    demoState.over = over;
+    demoState.legalBallsInOver = legalBallsInOver;
   } finally {
     isSimulating = false;
   }
+
+  return { matchId, innings, over };
+}
+
+async function initializeDemoForStartup() {
+  const matchId = process.env.SIMULATOR_MATCH_ID || 'demo';
+  const initialized = await initMatchForSimulation(matchId);
+  if (initialized) {
+    console.log(`Simulator initialized for match ${matchId}`);
+  }
+  return initialized;
 }
 
 function startSimulator() {
+  const matchId = process.env.SIMULATOR_MATCH_ID || 'demo';
   const intervalMs = parseInt(process.env.SIMULATOR_INTERVAL_MS, 10) || 3000;
+
+  // Initialize once at startup
+  initMatchForSimulation(matchId).catch(console.error);
+
   if (demoInterval) {
     clearInterval(demoInterval);
   }
   demoInterval = setInterval(() => {
-    simulateDemoMatch().catch(console.error);
+    simulateMatch(matchId).catch((err) => {
+      if (err.code !== 'INVALID_MATCH') {
+        console.error('Simulation error:', err);
+      }
+    });
   }, intervalMs);
-  console.log(`Ball simulator started: 1 ball every ${intervalMs}ms`);
+  console.log(`Ball simulator started for match ${matchId}: 1 ball every ${intervalMs}ms`);
 }
 
 function stopSimulator() {
@@ -187,8 +250,16 @@ function stopSimulator() {
   }
 }
 
-function triggerSimulation() {
-  return simulateDemoMatch();
+async function triggerSimulation(matchId = 'demo') {
+  return simulateMatch(matchId);
 }
 
-module.exports = { startSimulator, stopSimulator, triggerSimulation, initDemoMatch };
+module.exports = {
+  startSimulator,
+  stopSimulator,
+  triggerSimulation,
+  initMatchForSimulation,
+  initializeDemoForStartup,
+  initDemoMatch: initMatchForSimulation,
+  ALLOWED_SIMULATE_MATCHES,
+};

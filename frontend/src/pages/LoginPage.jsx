@@ -134,6 +134,7 @@ export default function LoginPage() {
 
           <button
             type="submit"
+            data-testid="auth-submit"
             disabled={submitting}
             className="cricket-btn w-full py-3 mt-1"
           >

@@ -5,6 +5,10 @@ const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
 let pubClient = null;
 let subClient = null;
 let redisReady = false;
+let closed = false;
+let cleanupInterval;
+const connectionState = { connected: false };
+const INSTANCE_ID = 'instance-' + Math.random().toString(36).substr(2, 9);
 
 try {
   pubClient = new IORedis(REDIS_URL, {
@@ -59,4 +63,34 @@ function subscribe(channel, handler) {
   });
 }
 
-module.exports = { publish, subscribe, redisReady };
+/** Check if Redis is connected */
+function isRedisConnected() {
+  return redisReady;
+}
+
+/** Get Redis connection status */
+function getRedisStatus() {
+  return {
+    connected: redisReady,
+    url: REDIS_URL,
+  };
+}
+
+/** Close the Redis connections */
+function close() {
+  closed = true;
+  clearInterval(cleanupInterval);
+  connectionState.connected = false;
+  if (pubClient && pubClient.status !== 'end') pubClient.disconnect();
+  if (subClient && subClient.status !== 'end') subClient.disconnect();
+}
+
+module.exports = {
+  publish,
+  subscribe,
+  isRedisConnected,
+  getRedisStatus,
+  redisReady,
+  INSTANCE_ID,
+  close,
+};

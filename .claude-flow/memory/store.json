@@ -53,6 +53,42 @@
       "lastAccessed": "2026-12-22T04:23:03.412Z",
       "accessCount": 0,
       "expiresAt": "2027-01-21T04:23:03.412Z"
+    },
+    "cmd-1798261231614": {
+      "key": "cmd-1798261231614",
+      "value": "{\"command\":\"git status\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-26T05:00:31.614Z",
+      "lastAccessed": "2026-12-26T05:00:31.614Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-25T05:00:31.614Z"
+    },
+    "cmd-1798261327932": {
+      "key": "cmd-1798261327932",
+      "value": "{\"command\":\"node -c backend\\\\src\\\\config\\\\jwt.js 2>&1 || echo \\\"syntax check failed\\\"\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-26T05:02:07.932Z",
+      "lastAccessed": "2026-12-26T05:02:07.932Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-25T05:02:07.932Z"
+    },
+    "cmd-1798261386763": {
+      "key": "cmd-1798261386763",
+      "value": "{\"command\":\"node -e \\\"require('./backend/src/config/jwt')\\\" 2>&1 || true\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-26T05:03:06.763Z",
+      "lastAccessed": "2026-12-26T05:03:06.763Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-25T05:03:06.763Z"
+    },
+    "cmd-1798261492663": {
+      "key": "cmd-1798261492663",
+      "value": "{\"command\":\"git status\",\"exitCode\":0,\"success\":true}",
+      "namespace": "commands",
+      "storedAt": "2026-12-26T05:04:52.663Z",
+      "lastAccessed": "2026-12-26T05:04:52.663Z",
+      "accessCount": 0,
+      "expiresAt": "2027-01-25T05:04:52.663Z"
     }
   },
   "version": "3.0.0"

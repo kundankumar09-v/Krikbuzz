@@ -40,7 +40,7 @@ export default function Scoreboard({ matchId, recentBalls = [] }) {
 
   if (loading) {
     return (
-      <div className="card">
+      <div data-testid="scoreboard" className="card">
         <div className="flex justify-between items-center mb-4">
           <div className="h-4 w-28 rounded bg-white/10 animate-pulse" />
           <div className="h-6 w-16 rounded-full bg-white/10 animate-pulse" />
@@ -69,7 +69,11 @@ export default function Scoreboard({ matchId, recentBalls = [] }) {
     .slice(-10)
 
   return (
-    <div className="glass-card relative overflow-hidden animate-slide-up">
+    <div
+      data-testid="scoreboard"
+      aria-label="Live scorecard"
+      className="glass-card relative overflow-hidden animate-slide-up"
+    >
       {/* Subtle broadcast accent line */}
       <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-emerald-400 via-amber-300/70 to-transparent" />
 
