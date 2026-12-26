@@ -59,6 +59,14 @@
   .input-field {
     @apply w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 text-white placeholder-white/20 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500/50 transition-all duration-300;
   }
+
+  .cricket-btn {
+    @apply inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl font-bold text-sm transition-all duration-300 bg-emerald-500 text-emerald-950 hover:bg-emerald-400 active:scale-95 disabled:opacity-50;
+  }
+
+  .cricket-btn-outline {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl font-semibold text-xs transition-all duration-300 border border-emerald-500/30 bg-emerald-500/5 text-emerald-400 hover:bg-emerald-500/10 hover:border-emerald-500/50 hover:text-emerald-300 active:scale-95;
+  }
 }
 
 @keyframes pulse {

@@ -35,7 +35,7 @@ function outcomeBadge(ball) {
 export default function BallFeed({ matchId, lastSeq, setLastSeq, onBallsChange }) {
   const [balls, setBalls] = useState([])
   const [loading, setLoading] = useState(true)
-  const [showAll, setShowAll] = useState(false)
+  const [visibleCount, setVisibleCount] = useState(18)
   const lastSeqRef = useRef(lastSeq || 0)
 
   useEffect(() => {
@@ -106,7 +106,7 @@ export default function BallFeed({ matchId, lastSeq, setLastSeq, onBallsChange }
     }
   }, [setLastSeq])
 
-  const visibleBalls = showAll ? balls : balls.slice(0, 18)
+  const visibleBalls = balls.slice(0, visibleCount)
 
   if (loading) {
     return (
@@ -206,14 +206,34 @@ export default function BallFeed({ matchId, lastSeq, setLastSeq, onBallsChange }
             })}
           </div>
 
-          {balls.length > 18 && (
-            <div className="mt-4 text-center">
+          {balls.length > visibleCount && (
+            <div className="mt-4 flex flex-wrap justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setShowAll((v) => !v)}
+                onClick={() => setVisibleCount((prev) => prev + 50)}
                 className="cricket-btn-outline text-xs px-4 py-1.5"
               >
-                {showAll ? 'Show latest 18 balls' : `Show all ${balls.length} balls`}
+                Show more (+50)
+              </button>
+              {balls.length > visibleCount && balls.length <= 500 && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(balls.length)}
+                  className="cricket-btn-outline text-xs px-4 py-1.5 opacity-70 hover:opacity-100"
+                >
+                  Show all {balls.length}
+                </button>
+              )}
+            </div>
+          )}
+          {visibleCount > 18 && (
+            <div className="mt-2 text-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCount(18)}
+                className="text-[10px] text-white/30 hover:text-white/60 transition-colors uppercase tracking-wider font-bold"
+              >
+                Collapse to latest
               </button>
             </div>
           )}

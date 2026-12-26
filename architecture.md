@@ -103,15 +103,15 @@ flowchart TB
 flowchart TD
     subgraph "Pub/Sub Initialization"
         PUBSTART[App Start] --> CHECK{REDIS_URL?}
-        CHECK -->|Yes| INIT[Initialize pubClient & subClient]
+        CHECK -->|Yes| INIT["Initialize pubClient & subClient"]
         CHECK -->|No| MEMORY[Run in Memory Mode]
-        INIT --> STATUS[Set redisReady on 'ready' event]
-        STATUS --> SUBREADY[Subscriber 'ready' event]
-        SUBREADY --> MQ[maybeFireQueuedSubscribers()]
+        INIT --> STATUS["Set redisReady on 'ready' event"]
+        STATUS --> SUBREADY["Subscriber 'ready' event"]
+        SUBREADY --> MQ["maybeFireQueuedSubscribers()"]
     end
 
     subgraph "Message Flow"
-        dir1[Instance A] -->|publish()| PUB[pubClient.publish()]
+        dir1[Instance A] -->|publish()| PUB["pubClient.publish()"]
         dir2[Instance B] -->|publish()| PUB
         PUB -->|Redis Channel| RC
         RC -->|message| dir1
@@ -119,12 +119,12 @@ flowchart TD
     end
 
     subgraph "Self-Publishing Filter"
-        dir1 -->|onMessage| CHECKINST[sourceInstance === INSTANCE_ID?]
+        dir1 -->|onMessage| CHECKINST["sourceInstance === INSTANCE_ID?"]
         CHECKINST -->|Yes| DROP[Drop message]
         CHECKINST -->|No| FORWARD[Forward to handlers]
     end
 
-    dir3[Instance C] -->|subscribe()| SUB[subClient.subscribe()]
+    dir3[Instance C] -->|subscribe()| SUB["subClient.subscribe()"]
     SUB -->|ready| MQ
 ```
 
@@ -133,8 +133,8 @@ flowchart TD
 ```mermaid
 flowchart LR
     subgraph "Rate Limit Check"
-        dir[Client Request] -->|userId| CHECK[consumeMessageSlot()]
-        CHECK -->|Redis Ready?| ISREDIS[isRedisReady()]
+        dir[Client Request] -->|userId| CHECK["consumeMessageSlot()"]
+        CHECK -->|Redis Ready?| ISREDIS["isRedisReady()"]
     end
 
     ISREDIS -->|Yes| REDIS[Redis ZSET Algorithm]
@@ -165,10 +165,10 @@ flowchart LR
 ```mermaid
 flowchart TD
     subgraph "Jest Test Isolation"
-        JEST[jest.resetModules()] --> RELOAD[Module Reload]
+        JEST["jest.resetModules()"] --> RELOAD[Module Reload]
         RELOAD --> BUS[Shared BUS State]
         BUS -->|Problem| COUNTER[Counter Not Isolated]
-        BUS -->|Fix| RESET[BUS.clients = []; BUS.store = new Map()]
+        BUS -->|Fix| RESET["BUS.clients = []; BUS.store = new Map()"]
         RESET --> ISOLATED[Instance A & B Counters Isolated]
     end
 
