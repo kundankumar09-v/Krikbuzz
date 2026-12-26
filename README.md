@@ -171,10 +171,97 @@ npm test
 Uses Jest + Supertest + mongodb-memory-server for integration tests.
 
 ### Recent Fixes
-- **Pub/sub test mode**: Redis clients initialized only in non-test mode, preventing `pubClient`/`subClient` undefined errors
-- **Rate limiter distributed test**: Added `BUS.clients = []; BUS.store = new Map();` in `beforeAll()` for instance isolation across `jest.resetModules()` calls
-- **Test teardown**: `pubsub.close()` and `rateLimiter.close()` cleanly disconnect all Redis clients; `--forceExit` may no longer be required
-- **Conditional Redis init**: Redis clients created only when `NODE_ENV !== 'test'` (pubsub.js lines 15-21)
+
+| Issue | Fix | Location |
+|-------|-----|----------|
+| **Pub/sub test mode** | Redis clients initialized only in non-test mode (`NODE_ENV !== 'test'`), preventing `pubClient`/`subClient` undefined errors | `src/services/pubsub.js` lines 15-21 |
+| **Rate limiter distributed test** | Added `BUS.clients = []; BUS.store = new Map();` in `beforeAll()` for instance isolation across `jest.resetModules()` calls | `rateLimiter-distributed.test.js` lines 77-85 |
+| **Test teardown** | `pubsub.close()` and `rateLimiter.close()` cleanly disconnect all Redis clients; `--forceExit` may no longer be required | `src/services/pubsub.js`, `src/middleware/rateLimiter.js` |
+| **Conditional Redis init** | Redis clients created only when `NODE_ENV !== 'test'` | `src/services/pubsub.js` lines 15-21 |
+
+### Test Infrastructure Details
+
+#### Pub/Sub Tests (`src/test/pubsub.test.js`)
+- Test mode exports mock functions preventing `pubClient`/`subClient` undefined errors
+- `redisReady` flag checks both `redisClient.status === 'ready'` and `!useMemoryFallback`
+- Tests validate clean teardown without `--forceExit` requirement
+- Conditional Redis initialization ensures mocks are used only in test environment
+
+#### Distributed Rate Limiting Tests (`src/test/rateLimiter-distributed.test.js`)
+- Requires `BUS.clients = []; BUS.store = new Map();` inside `beforeAll()` for instance isolation
+- Shared `__KB_RATE_LIMITER_REDIS__` bus persists state across `jest.resetModules()` calls
+- Without bus reset, counters from previous test runs leak into subsequent tests
+- Fix ensures each test file starts with a clean bus state
+
+### Pub/Sub Lifecycle
+
+1. **App Start**: Check for `REDIS_URL` environment variable
+2. **Redis Available**: Initialize `pubClient` and `subClient` with IORedis
+3. **No Redis**: Run in memory mode (`useMemoryFallback = true`)
+4. **'ready' event**: Set `redisReady` flag when both clients are connected
+5. **Message Flow**: `publish()` → Redis Channel → `subscribe()` handlers
+6. **Self-filtering**: Messages are dropped if `sourceInstance === INSTANCE_ID`
+7. **Teardown**: `close()` disconnects all Redis clients cleanly
+
+### Rate Limiting Algorithm
+
+#### Redis ZSET Mode (Preferred)
+- Uses Redis ZSET (`rate:chat:{userId}`) with scores as timestamps
+- `ZREMRANGEBYSCORE` removes expired entries before counting
+- `ZCARD` counts remaining messages in window
+- `ZADD` adds new timestamp for current message
+- `EXPIRE` sets TTL on the key
+
+#### Memory Fallback Mode
+- In-memory tracker when Redis unavailable
+- Rate limit: 5 messages per 10 seconds per user
+- Used for chat messages and WebSocket broadcast
+- Falls back gracefully when Redis connection fails
+
+### API Contract - Key Endpoints
+
+| Endpoint | Method | Auth | Description |
+|----------|--------|------|-------------|
+| `GET /api/health` | GET | Public | Health check → `{ "status": "ok" }` |
+| `POST /api/matches/:id/chat` | POST | Bearer (FAN) | `{text}` - rate limited, AI moderated |
+| `WS /ws?matchId=<id>&since=<seq>&token=<jwt>` | WS | Token in query | Real-time ball feed with replay |
+| `POST /api/matches/:id/predictions` | POST | Bearer (FAN) | `{innings, over, bucket}` |
+| `GET /api/matches/:id/predictions?innings=&over=` | GET | Bearer | User's predictions for an over |
+
+### Environment Variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `REDIS_URL` | Yes (for pub/sub) | `redis://localhost:6379` | Redis connection string |
+| `NODE_ENV` | Yes | `development` | `test` mode enables mock clients |
+| `INSTANCE_ID` | Yes (multi-instance) | auto-generated | Unique identifier per instance |
+| `JWT_SECRET` | Yes | - | JWT token signing key (min 32 chars) |
+| `MONGODB_URI` | Yes | `mongodb://localhost:27017/krikbuzz` | MongoDB connection string |
+| `NVIDIA_API_KEY` | Yes (for AI features) | - | NVIDIA NIM API key |
+| `LIVE_DATA_PROVIDER` | No | `sportmonks` | `simulator` for demo data |
+
+### Deployment Checklist
+
+- [ ] Redis running and `REDIS_URL` configured
+- [ ] `NODE_ENV=production` for production deployments
+- [ ] `INSTANCE_ID` set for each application instance
+- [ ] `--forceExit` may no longer required due to clean teardown fixes
+- [ ] Rate limiter bus reset in `beforeAll()` for test suites
+- [ ] MongoDB unique indexes for predictions
+- [ ] JWT secrets rotate regularly
+- [ ] NVIDIA NIM API key validated
+- [ ] DNS/Load balancer routes WebSocket connections
+
+### Git Push Commands
+
+To push all changes to the remote repository:
+
+```bash
+cd C:\Users\vkund\OneDrive\Desktop\Krikbuzz
+git add .
+git commit -m "Add architecture diagrams and detailed README documentation with distributed rate limiting, pub/sub lifecycle, and test teardown fixes"
+git push origin main
+```
 
 ## Git
 
