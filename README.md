@@ -10,6 +10,7 @@ A real-time cricket match centre with AI commentary, predictions, fan chat, and 
 - **Frontend:** React 18, Vite, Tailwind CSS
 - **LLM:** NVIDIA NIM (OpenAI-compatible chat completions)
 - **Auth:** JWT Bearer tokens with FAN / ADMIN roles
+- **System Architecture:** See [architecture.md](architecture.md) for detailed documentation on distributed rate limiting, pub/sub lifecycle, and test teardown fixes.
 
 ## Project Structure
 
@@ -72,6 +73,9 @@ Live fixtures and ball-by-ball updates use SportMonks Cricket. Set
 fixture every 15 seconds by default. The match centre also lists upcoming
 fixtures for the next 7 days when available. Without a token, it reports that
 live data is not configured rather than showing generated demo data.
+Only fixtures reported as in progress are selectable. The scorecard uses the
+provider's current innings score when available; it does not substitute
+simulated scores if the provider has no verified score.
 Set `LIVE_DATA_PROVIDER=simulator` only when you intentionally want the demo
 simulator.
 
@@ -128,7 +132,7 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 - Fans predict run bucket (0-5, 6-10, 11+) before each over
 - Locked when the over starts (server-enforced via `lockedOvers`)
 - One prediction per fan per over (MongoDB unique index)
-- Scored after the over: 10 for exact bucket, 3 for adjacent, 0 otherwise
+- Buckets are total over runs, including extras; scored after the over: 10 for the exact range, 3 for an adjacent range, 0 otherwise
 - Live leaderboard
 
 ### M5 - Fan Chat
@@ -165,6 +169,12 @@ npm test
 ```
 
 Uses Jest + Supertest + mongodb-memory-server for integration tests.
+
+### Recent Fixes
+- **Pub/sub test mode**: Redis clients initialized only in non-test mode, preventing `pubClient`/`subClient` undefined errors
+- **Rate limiter distributed test**: Added `BUS.clients = []; BUS.store = new Map();` in `beforeAll()` for instance isolation across `jest.resetModules()` calls
+- **Test teardown**: `pubsub.close()` and `rateLimiter.close()` cleanly disconnect all Redis clients; `--forceExit` may no longer be required
+- **Conditional Redis init**: Redis clients created only when `NODE_ENV !== 'test'` (pubsub.js lines 15-21)
 
 ## Git
 
