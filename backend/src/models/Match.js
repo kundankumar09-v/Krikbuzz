@@ -13,6 +13,7 @@ const matchSchema = new mongoose.Schema({
   providerCursor: { type: String, required: false }, // For streaming provider state
   providerLastFetched: { type: Date, required: false }, // Last poll time
   providerStatus: { type: String, default: 'active' }, // 'active', 'lagging', 'stopped'
+  providerScorecard: { type: mongoose.Schema.Types.Mixed, required: false },
 }, { _id: false });
 
 module.exports = mongoose.model('Match', matchSchema);

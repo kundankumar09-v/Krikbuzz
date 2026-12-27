@@ -63,6 +63,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  require('../services/pubsub').close();
   await mongoose.disconnect();
   if (mongod) await mongod.stop();
 });

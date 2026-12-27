@@ -19,22 +19,20 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:8080',
         changeOrigin: true,
+        onError: (err, req, res) => {
+          if (res && typeof res.writeHead === 'function' && !res.headersSent) {
+            res.writeHead(503, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'Backend service unavailable' }))
+          }
+        },
       },
       '/ws': {
         target: 'http://127.0.0.1:8080',
         ws: true,
         changeOrigin: true,
-        configure: (proxy) => {
-          proxy.on('error', (err) => {
-            // Suppress noise when backend is restarting; frontend has REST fallback
-            if (err.code === 'ECONNRESET' || err.code === 'ECONNABORTED' || err.code === 'ECONNREFUSED') {
-              return
-            }
-            console.error('[vite] ws proxy error:', err.message)
-          })
-          proxy.on('proxyReq', (proxyReq, req, res) => {
-            // No extra headers needed for WS
-          })
+        secure: false,
+        onError: (err, req, res) => {
+          // Handled without throwing unhandled exceptions
         },
       },
     },
@@ -54,3 +52,5 @@ export default defineConfig({
     },
   },
 })
+
+

@@ -12,6 +12,9 @@ const useStore = create((set) => ({
   },
   
   logout: () => {
+    if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_USER_API_CACHES' })
+    }
     localStorage.removeItem('token')
     localStorage.removeItem('user')
     set({ token: null, user: null })

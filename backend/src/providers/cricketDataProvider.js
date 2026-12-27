@@ -3,6 +3,34 @@ const CricketDataProvider = require('./index');
 
 const API_BASE_URL = 'https://api.cricapi.com/v1';
 
+function scorecardFromMatch(match) {
+  const innings = Array.isArray(match.score) ? match.score : [];
+  const current = innings[innings.length - 1];
+  if (!current || current.r === undefined || current.r === null || !Number.isFinite(Number(current.r))) return null;
+
+  const notation = Number(current.o) || 0;
+  const wholeOvers = Math.floor(notation);
+  const ballsInCurrentOver = Math.round((notation - wholeOvers) * 10);
+  const legalBalls = wholeOvers * 6 + ballsInCurrentOver;
+  const runs = Number(current.r);
+
+  return {
+    innings: innings.map((score, index) => ({
+      innings: Number(score.inning) || index + 1,
+      runs: Number(score.r) || 0,
+      wickets: Number(score.w) || 0,
+      overs: Number(score.o) || 0,
+    })),
+    runs,
+    wickets: Number(current.w) || 0,
+    overs: notation,
+    runRate: legalBalls > 0 ? Math.round((runs / (legalBalls / 6)) * 100) / 100 : 0,
+    currentInnings: Number(current.inning) || innings.length,
+    currentOver: Math.max(1, wholeOvers + (ballsInCurrentOver === 0 ? 1 : 0)),
+    ballsInCurrentOver,
+  };
+}
+
 class CricApiProvider extends CricketDataProvider {
   constructor(config = {}) {
     const apiKey = config.apiKey || process.env.CRICKET_API_KEY;
@@ -20,29 +48,32 @@ class CricApiProvider extends CricketDataProvider {
     return 'cricapi';
   }
 
-  async getLiveMatches() {
-    try {
-      const response = await this.client.get('/currentMatches');
-      const matches = response.data.data || [];
-      // If none are strictly matchStarted=true & matchEnded=false, let's treat matches where matchStarted is true and not matchEnded as live, or fallback to all if none
-      const live = matches.filter(m => m.matchStarted && !m.matchEnded);
-      return (live.length > 0 ? live : matches.slice(0, 3)).map(m => this.normalizeMatch(m));
-    } catch (error) {
-      console.error('CricApi Error fetching matches:', error.message);
-      return [];
+  assertConfigured() {
+    if (!this.apiKey) {
+      const error = new Error('CRICKET_API_KEY is not configured');
+      error.code = 'LIVE_PROVIDER_NOT_CONFIGURED';
+      throw error;
     }
   }
 
+  async getLiveMatches() {
+    this.assertConfigured();
+    const response = await this.client.get('/currentMatches');
+    const matches = response.data?.data;
+    if (!Array.isArray(matches)) throw new Error('CricAPI returned an invalid current matches response');
+    return matches
+      .filter((match) => match.matchStarted === true && match.matchEnded === false)
+      .map((match) => this.normalizeMatch(match));
+  }
+
   async getUpcomingMatches() {
-    try {
-      const response = await this.client.get('/currentMatches');
-      const matches = response.data.data || [];
-      const upcoming = matches.filter(m => !m.matchStarted);
-      return (upcoming.length > 0 ? upcoming : matches).map(m => this.normalizeMatch(m));
-    } catch (error) {
-      console.error('CricApi Error fetching upcoming matches:', error.message);
-      return [];
-    }
+    this.assertConfigured();
+    const response = await this.client.get('/currentMatches');
+    const matches = response.data?.data;
+    if (!Array.isArray(matches)) throw new Error('CricAPI returned an invalid current matches response');
+    return matches
+      .filter((match) => match.matchStarted === false && match.matchEnded === false)
+      .map((match) => this.normalizeMatch(match));
   }
 
   normalizeMatch(match) {
@@ -60,6 +91,7 @@ class CricApiProvider extends CricketDataProvider {
       statusText: match.status || 'Status unavailable',
       score: [s1, s2].filter(Boolean).join(' · '),
       startingAt: match.dateTimeGMT || null,
+      scorecard: scorecardFromMatch(match),
       teams: {
         local: { name: t1Obj.name, logo: t1Obj.img },
         visitor: { name: t2Obj.name, logo: t2Obj.img }
@@ -68,13 +100,9 @@ class CricApiProvider extends CricketDataProvider {
   }
 
   async getFixture(fixtureId) {
-    try {
-      const response = await this.client.get('/match_info', { params: { id: fixtureId } });
-      return response.data.data;
-    } catch (error) {
-      console.error('CricApi Error fetching fixture:', error.message);
-      throw error;
-    }
+    this.assertConfigured();
+    const response = await this.client.get('/match_info', { params: { id: fixtureId } });
+    return response.data?.data || null;
   }
 
   normalizeDelivery(delivery) {
@@ -92,37 +120,19 @@ class CricApiProvider extends CricketDataProvider {
   }
 
   async pollDeliveries(matchId, cursor) {
-    try {
-      // Fetch latest match info to get the current scorecard
-      const response = await this.client.get('/match_info', { params: { id: matchId } });
-      const matchData = response.data?.data;
-      
-      if (!matchData) {
-        return { deliveries: [], cursor, match: { status: 'LIVE' } };
-      }
+    const matchData = await this.getFixture(matchId);
+    if (!matchData) throw new Error('CricAPI did not return the requested match');
 
-      const normalized = this.normalizeMatch(matchData);
-      
-      // CricAPI free tier doesn't provide real-time ball-by-ball via a single easy endpoint usually.
-      // We return the normalized match so the service can update the Match score/status.
-      return { 
-        deliveries: [], 
-        cursor, 
-        match: normalized 
-      };
-    } catch (error) {
-      console.error('CricApi Polling Error:', error.message);
-      return { deliveries: [], cursor, match: { status: 'LIVE' } };
-    }
+    return {
+      deliveries: [],
+      cursor,
+      match: this.normalizeMatch(matchData),
+    };
   }
 
   async testConnection() {
-    try {
-      await this.client.get('/currentMatches');
-      return true;
-    } catch (e) {
-      return false;
-    }
+    await this.getLiveMatches();
+    return true;
   }
 }
 

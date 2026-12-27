@@ -49,8 +49,13 @@ export default function PredictionBox({ matchId, user }) {
 
   useEffect(() => {
     const handleScored = () => fetchPredictionState()
+    const handleBall = () => fetchPredictionState()
     window.addEventListener('krikbuzz-prediction-scored', handleScored)
-    return () => window.removeEventListener('krikbuzz-prediction-scored', handleScored)
+    window.addEventListener('krikbuzz-ball', handleBall)
+    return () => {
+      window.removeEventListener('krikbuzz-prediction-scored', handleScored)
+      window.removeEventListener('krikbuzz-ball', handleBall)
+    }
   }, [fetchPredictionState])
 
   const submitPrediction = async (bucket) => {
@@ -110,11 +115,10 @@ export default function PredictionBox({ matchId, user }) {
               aria-label={`Predict ${b.label} runs for over ${target.over}`}
               onClick={() => submitPrediction(b.value)}
               disabled={loading || overLocked || !!myPrediction}
-              className={`rounded-xl py-3 px-2 border text-center transition-all duration-150 ${
-                isSelected
+              className={`rounded-xl py-3 px-2 border text-center transition-all duration-150 ${isSelected
                   ? 'bg-emerald-500 border-emerald-300 text-emerald-950 shadow-md shadow-emerald-950/40'
                   : 'bg-black/25 border-white/15 text-white hover:border-emerald-400/60 hover:bg-emerald-500/10 disabled:opacity-45 disabled:cursor-not-allowed'
-              }`}
+                }`}
             >
               <div className="text-sm font-extrabold leading-tight">{b.label}</div>
               <div className={`text-[10px] mt-0.5 ${isSelected ? 'text-emerald-950/75 font-semibold' : 'text-white/45'}`}>
@@ -123,15 +127,6 @@ export default function PredictionBox({ matchId, user }) {
             </button>
           )
         })}
-      </div>
-
-      {/* Prediction Streak / Bonus Hint */}
-      <div className="mt-4 pt-4 border-t border-white/10 flex items-center justify-between text-xs text-white/60">
-        <span className="flex items-center gap-1.5 text-amber-400/90 font-medium">
-          <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-          Streak Bonus: +5 pts for 3 correct overs!
-        </span>
-        <span className="text-emerald-400 font-semibold">Exact: 10 pts</span>
       </div>
 
       {myPrediction ? (
@@ -152,6 +147,15 @@ export default function PredictionBox({ matchId, user }) {
           Exact bucket: <span className="text-emerald-300 font-medium">10 pts</span> • Adjacent: <span className="text-emerald-300 font-medium">3 pts</span>
         </p>
       )}
+
+      {/* Prediction Streak / Bonus Hint */}
+      <div className="mt-4 pt-4 border-t border-white/10 flex items-center justify-between text-xs text-white/60">
+        <span className="flex items-center gap-1.5 text-amber-400/90 font-medium">
+          <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+          Streak Bonus: +5 pts for 3 correct overs!
+        </span>
+        <span className="text-emerald-400 font-semibold">Exact: 10 pts</span>
+      </div>
     </div>
   )
 }

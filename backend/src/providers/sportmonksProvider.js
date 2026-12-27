@@ -26,6 +26,37 @@ function playerName(value, players) {
   return 'Unknown';
 }
 
+function scorecardFromRuns(runs) {
+  const innings = runs.map((entry, index) => {
+    const overs = toNumber(entry.overs) ?? 0;
+    const wholeOvers = Math.floor(overs);
+    return {
+      innings: toNumber(entry.inning) ?? index + 1,
+      runs: toNumber(entry.score) ?? 0,
+      wickets: toNumber(entry.wickets) ?? 0,
+      overs,
+      ballsInCurrentOver: Math.round((overs - wholeOvers) * 10),
+    };
+  });
+  const current = innings[innings.length - 1];
+  if (!current || toNumber(runs[runs.length - 1].score) === null) return null;
+  const legalBalls = Math.floor(current.overs) * 6 + current.ballsInCurrentOver;
+
+  return {
+    innings,
+    runs: current.runs,
+    wickets: current.wickets,
+    overs: current.overs,
+    runRate: legalBalls > 0 ? Math.round((current.runs / (legalBalls / 6)) * 100) / 100 : 0,
+    currentInnings: current.innings,
+    currentOver: Math.max(
+      1,
+      Math.floor(current.overs) + (current.ballsInCurrentOver === 0 ? 1 : 0)
+    ),
+    ballsInCurrentOver: current.ballsInCurrentOver,
+  };
+}
+
 class SportmonksProvider extends CricketDataProvider {
   constructor(config = {}) {
     const apiKey = config.apiKey || process.env.SPORTMONKS_API_TOKEN;
@@ -78,6 +109,7 @@ class SportmonksProvider extends CricketDataProvider {
         return `${team} ${inning.score ?? 0}/${inning.wickets ?? 0} (${inning.overs ?? 0} ov)`;
       }).join(' · '),
       startingAt: fixture.starting_at || null,
+      scorecard: scorecardFromRuns(runs),
     };
   }
 

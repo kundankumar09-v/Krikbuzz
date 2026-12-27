@@ -7,10 +7,13 @@ const matchSessions = new Map(); // matchId -> Set of WebSocket connections
 const sessionMatch = new Map();  // WebSocket -> matchId
 const sessionLastSeq = new Map(); // WebSocket -> last seq
 const replayBuffers = new Map(); // WebSocket -> balls broadcast while replay is in progress
+const ballQueues = new Map(); // WebSocket -> balls waiting for ordered delivery
+const ballDrains = new Set();
 
 // Redis channels for cross-instance WebSocket scaling
 const CHANNELS = {
   ball: 'krikbuzz:ball',
+  ballProvider: 'krikbuzz:ball:provider',
   chat: 'krikbuzz:chat',
   prediction: 'krikbuzz:prediction',
   wicket: 'krikbuzz:wicket',
@@ -29,12 +32,22 @@ function initWebSocket(server) {
           const sessions = matchSessions.get(matchId);
           if (sessions) {
             for (const ws of sessions) {
-              const replayBuffer = replayBuffers.get(ws);
-              if (replayBuffer) replayBuffer.push(ballDto);
-              else {
-                if (ws.readyState === 1) ws.send(ballMessage(ballDto));
-                sessionLastSeq.set(ws, ballDto.seq);
-              }
+              queueBall(ws, ballDto);
+            }
+          }
+        }
+      } catch {}
+    });
+    subscribe(CHANNELS.ballProvider, (msg) => {
+      try {
+        const { matchId, ballDto, eventId, sourceInstance } = JSON.parse(msg);
+        // Source instance filtering is handled by pubsub.onMessage (skips own instance)
+        // Only forward if this is not our own instance's message
+        if (matchId && ballDto && sourceInstance !== INSTANCE_ID) {
+          const sessions = matchSessions.get(matchId);
+          if (sessions) {
+            for (const ws of sessions) {
+              queueBall(ws, ballDto);
             }
           }
         }
@@ -46,6 +59,7 @@ function initWebSocket(server) {
         if (matchId && message) {
           const json = JSON.stringify({
             type: 'chat',
+            matchId,
             id: message.id,
             userId: message.userId,
             userName: message.userName,
@@ -155,6 +169,7 @@ function initWebSocket(server) {
     const since = Number.isNaN(parsedSince) || parsedSince < 0 ? 0 : parsedSince;
     sessionLastSeq.set(ws, since);
     replayBuffers.set(ws, []);
+    ballQueues.set(ws, new Map());
 
     ws.on('message', (data) => {
       try {
@@ -177,27 +192,24 @@ function initWebSocket(server) {
 
     ws.send(JSON.stringify({ type: 'connected', matchId, since }));
 
-    // Replay missed balls in order before subsequent live updates
+    // Stage both the database replay and any events received during its query,
+    // then drain them together so live events cannot overtake replayed balls.
+    let missedBalls = [];
     if (sinceParam !== null && sinceParam !== undefined) {
       try {
-        const missedBalls = await Ball.find({ matchId, seq: { $gt: since } }).sort({ seq: 1 }).lean();
-        if (missedBalls.length > 0 && ws.readyState === 1) {
-          replayBalls(ws, missedBalls);
-          sessionLastSeq.set(ws, missedBalls[missedBalls.length - 1].seq);
-        }
+        missedBalls = await Ball.find({ matchId, seq: { $gt: since } }).sort({ seq: 1 }).lean();
       } catch (err) {
         console.error('WS replay error:', err);
       }
     }
 
-    // A ball can be persisted while the asynchronous replay query is running.
-    // Deliver such buffered balls only after the historical stream, in sequence.
+    const queue = ballQueues.get(ws);
+    if (!queue) return;
+    for (const ball of missedBalls) queue.set(ball.seq, ball);
     const buffered = replayBuffers.get(ws) || [];
     replayBuffers.delete(ws);
-    const lastSeq = sessionLastSeq.get(ws) || since;
-    for (const ballDto of buffered.filter(b => b.seq > lastSeq).sort((a, b) => a.seq - b.seq)) {
-      sendBall(ws, ballDto);
-    }
+    for (const ball of buffered) queue.set(ball.seq, ball);
+    drainBallQueue(ws, matchId);
   });
 
   return wss;
@@ -214,6 +226,7 @@ function removeSession(ws) {
   }
   sessionLastSeq.delete(ws);
   replayBuffers.delete(ws);
+  ballQueues.delete(ws);
 }
 
 function ballMessage(ballDto, eventId = null) {
@@ -227,9 +240,61 @@ function ballMessage(ballDto, eventId = null) {
 }
 
 function sendBall(ws, ballDto) {
-  if (ws.readyState === 1) {
+  const lastSeq = sessionLastSeq.get(ws) || 0;
+  if (ws.readyState === 1 && Number(ballDto.seq) > lastSeq) {
     ws.send(ballMessage(ballDto));
     sessionLastSeq.set(ws, ballDto.seq);
+  }
+}
+
+function queueBall(ws, ballDto) {
+  const replayBuffer = replayBuffers.get(ws);
+  if (replayBuffer) {
+    replayBuffer.push(ballDto);
+    return;
+  }
+
+  const queue = ballQueues.get(ws);
+  if (!queue || !Number.isInteger(Number(ballDto.seq))) return;
+  const lastSeq = sessionLastSeq.get(ws) || 0;
+  if (Number(ballDto.seq) <= lastSeq || queue.has(Number(ballDto.seq))) return;
+  queue.set(Number(ballDto.seq), ballDto);
+  const matchId = sessionMatch.get(ws);
+  if (matchId) drainBallQueue(ws, matchId);
+}
+
+async function drainBallQueue(ws, matchId) {
+  if (ballDrains.has(ws)) return;
+  ballDrains.add(ws);
+  try {
+    const queue = ballQueues.get(ws);
+    while (queue && ws.readyState === 1 && queue.size > 0) {
+      const lastSeq = sessionLastSeq.get(ws) || 0;
+      for (const seq of queue.keys()) {
+        if (seq <= lastSeq) queue.delete(seq);
+      }
+      if (queue.size === 0) break;
+
+      const nextSeq = lastSeq + 1;
+      if (!queue.has(nextSeq)) {
+        const firstQueuedSeq = Math.min(...queue.keys());
+        if (firstQueuedSeq <= nextSeq) continue;
+        const missingBalls = await Ball.find({
+          matchId,
+          seq: { $gt: lastSeq, $lt: firstQueuedSeq },
+        }).sort({ seq: 1 }).lean();
+        for (const ball of missingBalls) queue.set(ball.seq, ball);
+        if (!queue.has(nextSeq)) break;
+      }
+
+      const nextBall = queue.get(nextSeq);
+      queue.delete(nextSeq);
+      sendBall(ws, nextBall);
+    }
+  } catch (err) {
+    console.error('WS ordered delivery error:', err);
+  } finally {
+    ballDrains.delete(ws);
   }
 }
 
@@ -237,9 +302,7 @@ function broadcastBall(matchId, ballDto, eventId = null) {
   const sessions = matchSessions.get(matchId);
   if (sessions) {
     for (const ws of sessions) {
-      const replayBuffer = replayBuffers.get(ws);
-      if (replayBuffer) replayBuffer.push(ballDto);
-      else sendBall(ws, ballDto);
+      queueBall(ws, ballDto);
     }
   }
 
@@ -310,13 +373,14 @@ function broadcastCommentary(matchId, seq, commentary) {
 
 function replayBalls(ws, balls) {
   for (const ball of balls) {
-    sendBall(ws, ball);
+    queueBall(ws, ball);
   }
 }
 
 function broadcastChat(matchId, message) {
   const json = JSON.stringify({
     type: 'chat',
+    matchId,
     id: message.id,
     userId: message.userId,
     userName: message.userName,
@@ -409,4 +473,5 @@ module.exports = {
   matchSessions,
   sessionLastSeq,
   replayBuffers,
+  ballQueues,
 };

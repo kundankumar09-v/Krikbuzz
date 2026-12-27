@@ -37,6 +37,7 @@ test('registers channels before Redis is ready and subscribes when it connects',
   expect(subscriber.subscribe).toHaveBeenCalledWith('test:channel', expect.any(Function));
   expect(publisher.options.retryStrategy(1)).toBe(250);
   expect(publisher.options.retryStrategy(100)).toBe(5000);
+  expect(publisher.options.retryStrategy(101)).toBe(5000);
 });
 
 test('filters self-published messages and removes source metadata from remote messages', () => {

@@ -18,7 +18,7 @@ export default function AskTheMatch({ matchId }) {
 
   const speechSupported =
     typeof window !== 'undefined' &&
-    ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
+    typeof (window.SpeechRecognition || window.webkitSpeechRecognition) === 'function'
   const ttsSupported =
     typeof window !== 'undefined' && 'speechSynthesis' in window
 
@@ -178,6 +178,17 @@ export default function AskTheMatch({ matchId }) {
           ))}
         </div>
       </div>
+
+      {!speechSupported && (
+        <p role="status" className="mb-2 text-[11px] text-white/45">
+          Voice input is not supported in this browser. Type your question instead.
+        </p>
+      )}
+      {voiceEnabled && !ttsSupported && (
+        <p role="status" className="mb-2 text-[11px] text-white/45">
+          Voice replies are not supported here; answers will appear as text.
+        </p>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-2.5">
         <div className="flex gap-2">

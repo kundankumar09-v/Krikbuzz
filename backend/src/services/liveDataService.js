@@ -175,11 +175,24 @@ async function pollMatch(matchId, provider, initialFixture = null) {
     };
     if (providerMatch?.name) matchUpdate.name = providerMatch.name;
     if (providerMatch?.status) matchUpdate.status = providerMatch.status;
-    if (latestBall) {
-      matchUpdate.currentInnings = latestBall.innings;
-      matchUpdate.currentOver = latestBall.over;
+    if (providerMatch?.scorecard) {
+      matchUpdate.providerScorecard = providerMatch.scorecard;
+      matchUpdate.currentInnings = providerMatch.scorecard.currentInnings;
+      matchUpdate.currentOver = providerMatch.scorecard.currentOver;
     }
-    await Match.findByIdAndUpdate(matchId, matchUpdate);
+    if (latestBall) {
+      if (!providerMatch?.scorecard) {
+        matchUpdate.currentInnings = latestBall.innings;
+        matchUpdate.currentOver = latestBall.over;
+      }
+    }
+    const update = { $set: matchUpdate };
+    if (providerMatch?.scorecard?.ballsInCurrentOver > 0) {
+      update.$addToSet = {
+        lockedOvers: `${providerMatch.scorecard.currentInnings}-${providerMatch.scorecard.currentOver}`,
+      };
+    }
+    await Match.findByIdAndUpdate(matchId, update);
 
     if (providerMatch?.status === 'COMPLETED') stopMatchPolling(matchId);
   } catch (err) {

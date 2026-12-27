@@ -40,9 +40,10 @@ services:
       - NODE_ENV=production
       - MONGODB_URI=mongodb://mongodb:27017/krikbuzz
       - REDIS_URL=redis://redis:6379
-      # Compose must refuse to start rather than deploy JWT signing with an empty secret.
-      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET to a random value of at least 32 characters}
+      # The backend rejects missing or short secrets during startup.
+      - JWT_SECRET=${JWT_SECRET:-}
       - CLIENT_URL=http://localhost:5173
+      - LIVE_DATA_PROVIDER=${LIVE_DATA_PROVIDER:-sportmonks}
       - SPORTMONKS_API_TOKEN=${SPORTMONKS_API_TOKEN:-}
       - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
     depends_on:

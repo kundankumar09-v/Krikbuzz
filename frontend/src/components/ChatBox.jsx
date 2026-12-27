@@ -10,13 +10,17 @@ export default function ChatBox({ matchId, user }) {
 
   useEffect(() => {
     let active = true
+    setMessages([])
+    setError('')
     const fetchMessages = async () => {
       try {
         const res = await api.get(`/matches/${matchId}/chat`)
         if (!active) return
         setMessages(res.data?.messages || [])
       } catch (err) {
+        if (!active) return
         console.error('Chat fetch failed', err)
+        setError('Could not refresh chat history for this match.')
       }
     }
     fetchMessages()
@@ -28,7 +32,7 @@ export default function ChatBox({ matchId, user }) {
   useEffect(() => {
     const handleChat = (e) => {
       const msg = e.detail
-      if (!msg) return
+      if (!msg || msg.matchId !== matchId) return
       setMessages((prev) => {
         if (msg.id && prev.some((m) => m.id === msg.id)) return prev
         return [...prev, msg]
@@ -37,7 +41,7 @@ export default function ChatBox({ matchId, user }) {
 
     window.addEventListener('krikbuzz-chat', handleChat)
     return () => window.removeEventListener('krikbuzz-chat', handleChat)
-  }, [])
+  }, [matchId])
 
   useEffect(() => {
     if (chatRef.current) {

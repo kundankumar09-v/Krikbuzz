@@ -1,9 +1,7 @@
 const IORedis = require('ioredis');
 
-// Redis is optional locally: without it the app remains a single-instance demo.
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
 const INSTANCE_ID = process.env.INSTANCE_ID || `instance-${process.pid}-${Date.now()}`;
-const isProduction = process.env.NODE_ENV === 'production';
 const requested = new Map();
 let pubClient;
 let subClient;
@@ -12,9 +10,7 @@ let redisReady = false;
 let unavailableLogged = false;
 
 function retryStrategy(attempt) {
-  // A developer without Redis should get one useful warning, not an endless
-  // stream of ioredis errors. Production retries slowly after an outage.
-  if (!isProduction && process.env.NODE_ENV !== 'test') return null;
+  if (closed) return null;
   return Math.min(attempt * 250, 5000);
 }
 

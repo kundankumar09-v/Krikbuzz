@@ -1,8 +1,9 @@
-const IORedis = require('ioredis');
 const crypto = require('crypto');
+const IORedis = require('ioredis');
 
 const MAX_MESSAGES = 5;
 const WINDOW_MS = 10000;
+const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
 
 const REDIS_CONSUME_SCRIPT = `
   redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[2])
@@ -20,32 +21,31 @@ let redisClient = null;
 let useMemoryFallback = true;
 const userMessageTimestamps = new Map();
 
-if (process.env.REDIS_URL) {
-try {
-  const REDIS_URL = process.env.REDIS_URL;
-  redisClient = new IORedis(REDIS_URL, {
-    maxRetriesPerRequest: 1,
-    connectTimeout: 2000,
-    retryStrategy: (attempt) => Math.min(attempt * 250, 5000),
-  });
+if (process.env.NODE_ENV !== 'test') {
+  try {
+    redisClient = new IORedis(REDIS_URL, {
+      maxRetriesPerRequest: 1,
+      connectTimeout: 2000,
+      retryStrategy: (attempt) => Math.min(attempt * 250, 5000),
+    });
 
-  redisClient.on('error', (err) => {
-    if (!useMemoryFallback) {
-      console.warn('Redis rate limiter error, falling back to in-memory:', err.message);
-    }
+    redisClient.on('error', (err) => {
+      if (!useMemoryFallback) {
+        console.warn('Redis rate limiter error, falling back to in-memory:', err.message);
+      }
+      useMemoryFallback = true;
+    });
+
+    redisClient.on('ready', () => {
+      useMemoryFallback = false;
+    });
+
+    redisClient.on('close', () => {
+      useMemoryFallback = true;
+    });
+  } catch (err) {
     useMemoryFallback = true;
-  });
-
-  redisClient.on('ready', () => {
-    useMemoryFallback = false;
-  });
-
-  redisClient.on('close', () => {
-    useMemoryFallback = true;
-  });
-} catch (err) {
-  useMemoryFallback = true;
-}
+  }
 }
 
 function isRedisReady() {
@@ -92,6 +92,7 @@ async function consumeMessageSlot(userId) {
   if (!isRedisReady()) return consumeMessageSlotMemory(userId);
   const key = `rate:chat:${userId}`;
   const nowTime = Date.now();
+  const windowStart = nowTime - WINDOW_MS;
 
   try {
     const allowed = await redisClient.eval(
@@ -99,9 +100,9 @@ async function consumeMessageSlot(userId) {
       1,
       key,
       nowTime,
-      nowTime - WINDOW_MS,
+      windowStart,
       MAX_MESSAGES,
-      `${nowTime}:${process.pid}:${crypto.randomBytes(8).toString('hex')}`,
+      `${nowTime}:${crypto.randomBytes(4).toString('hex')}`,
       Math.ceil(WINDOW_MS / 1000) + 1
     );
     return Number(allowed) === 1;
@@ -116,7 +117,6 @@ async function isRateLimited(userId) {
   if (!isRedisReady()) {
     return getValidTimestamps(userId, Date.now()).length >= MAX_MESSAGES;
   }
-
   const key = `rate:chat:${userId}`;
   const nowTime = Date.now();
   try {
@@ -133,34 +133,15 @@ async function recordMessage(userId) {
     recordMessageMemory(userId);
     return;
   }
-
   const key = `rate:chat:${userId}`;
   const nowTime = Date.now();
   try {
-    await redisClient.zadd(
-      key,
-      nowTime,
-      `${nowTime}:${process.pid}:${crypto.randomBytes(8).toString('hex')}`
-    );
+    await redisClient.zadd(key, nowTime, `${nowTime}:${crypto.randomBytes(4).toString('hex')}`);
     await redisClient.zremrangebyscore(key, 0, nowTime - WINDOW_MS);
     await redisClient.expire(key, Math.ceil(WINDOW_MS / 1000) + 1);
   } catch (err) {
     useMemoryFallback = true;
     recordMessageMemory(userId, nowTime);
-  }
-}
-
-async function getMessageCount(userId) {
-  if (!isRedisReady()) return getValidTimestamps(userId, Date.now()).length;
-
-  const key = `rate:chat:${userId}`;
-  const nowTime = Date.now();
-  try {
-    await redisClient.zremrangebyscore(key, 0, nowTime - WINDOW_MS);
-    return await redisClient.zcard(key);
-  } catch (err) {
-    useMemoryFallback = true;
-    return getValidTimestamps(userId, nowTime).length;
   }
 }
 
@@ -188,7 +169,6 @@ module.exports = {
   isRateLimited,
   recordMessage,
   rateLimitChat,
-  getMessageCount,
   MAX_MESSAGES,
   WINDOW_MS,
   useRedis: () => !useMemoryFallback,

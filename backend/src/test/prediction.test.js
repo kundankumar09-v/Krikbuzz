@@ -9,6 +9,7 @@ let app;
 let mongod;
 let userId;
 let token;
+let Match;
 
 beforeAll(async () => {
   mongod = await MongoMemoryServer.create({ instance: { port: 0, launchTimeout: 30000 } });
@@ -17,7 +18,7 @@ beforeAll(async () => {
   await mongoose.connect(process.env.MONGODB_URI);
 
   const User = require('../models/User');
-  const Match = require('../models/Match');
+  Match = require('../models/Match');
   const authRouter = require('../routes/auth');
   const predictionRouter = require('../routes/predictions');
   const { authenticate } = require('../middleware/auth');
@@ -97,4 +98,28 @@ test('GET /api/matches/demo/predictions returns my predictions', async () => {
   expect(res.status).toBe(200);
   expect(Array.isArray(res.body)).toBe(true);
   expect(res.body.length).toBe(1);
+});
+
+test('server rejects predictions for an over that has already started', async () => {
+  await Match.updateOne({ _id: 'demo' }, { $addToSet: { lockedOvers: '1-4' } });
+  const res = await request(app)
+    .post('/api/matches/demo/predictions')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ innings: 1, over: 4, bucket: '11+' });
+
+  expect(res.status).toBe(422);
+  expect(res.body.error).toMatch(/locked/i);
+});
+
+test.each([
+  { innings: 0, over: 2, bucket: '0-5' },
+  { innings: 1, over: 21, bucket: '0-5' },
+  { innings: 1, over: 2, bucket: '5-10' },
+])('rejects invalid prediction payload %#', async (prediction) => {
+  const res = await request(app)
+    .post('/api/matches/demo/predictions')
+    .set('Authorization', `Bearer ${token}`)
+    .send(prediction);
+
+  expect(res.status).toBe(422);
 });

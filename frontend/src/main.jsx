@@ -15,6 +15,7 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker
       .register('/sw.js')
       .then((registration) => {
+        if (!registration) return
         console.log('Krikbuzz SW registered:', registration.scope);
         // Prompt install when available
         let deferredPrompt;

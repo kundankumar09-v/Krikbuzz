@@ -15,6 +15,11 @@ const nimClient = axios.create({
 // Simple bounded cache for repeated chat moderation checks
 const moderationCache = new Map();
 const MODERATION_CACHE_MAX = 200;
+const MATCH_DATA_REFUSAL = 'I don’t have that information from recorded match data.';
+
+function refusal() {
+  return MATCH_DATA_REFUSAL;
+}
 
 async function callLlm(prompt, { maxTokens = NVIDIA_CONFIG.maxTokens, temperature = NVIDIA_CONFIG.temperature, systemPrompt = 'You are a sharp, energetic cricket broadcaster and analyst.' } = {}) {
   if (!NVIDIA_CONFIG.apiKey) {
@@ -140,22 +145,39 @@ async function answerMatchQuestion(question, balls, match) {
   }
 
   const normalized = String(question).trim().toLowerCase();
+  const allBalls = Array.isArray(balls) ? balls : [];
+  const currentInnings = Number(match?.currentInnings)
+    || (allBalls.length ? allBalls[allBalls.length - 1].innings : 1);
+  const inningsBalls = allBalls.filter((ball) => ball.innings === currentInnings);
 
-  // 1. Check statistical questions first when balls are present
-  if (balls && balls.length > 0) {
-    const stats = computeMatchStats(balls);
+  if (inningsBalls.length > 0) {
+    const stats = computeMatchStats(inningsBalls);
     const batterStats = new Map();
-    for (const ball of balls) {
+    for (const ball of inningsBalls) {
       if (!ball.batsman) continue;
       batterStats.set(ball.batsman, (batterStats.get(ball.batsman) || 0) + (ball.runs || 0));
     }
     const topBatter = [...batterStats.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
 
     if (/top scorer|most runs|leading scorer/.test(normalized)) {
-      return topBatter ? `${topBatter[0]} is the top scorer with ${topBatter[1]} runs.` : "I don't have that information.";
+      return topBatter ? `${topBatter[0]} is the top scorer with ${topBatter[1]} recorded runs.` : refusal();
     }
     if (/\bscore\b|total runs|current score/.test(normalized)) {
       return `The score is ${stats.totalRuns}/${stats.totalWickets} in ${stats.overs} overs.`;
+    }
+    if (/required run rate|rrr|runs needed|needed to win|target/.test(normalized)) {
+      const target = match?.target;
+      const oversLimit = match?.oversLimit;
+      if (target === undefined || target === null || oversLimit === undefined || oversLimit === null
+        || !Number.isFinite(Number(target)) || !Number.isFinite(Number(oversLimit)) || Number(oversLimit) <= 0) {
+        return refusal();
+      }
+      const legalBalls = inningsBalls.filter((ball) => ball.isLegal).length;
+      const remainingBalls = Math.max(0, Number(oversLimit) * 6 - legalBalls);
+      if (remainingBalls === 0) return refusal();
+      const runsNeeded = Math.max(0, Number(target) - stats.totalRuns);
+      const rrr = ((runsNeeded / remainingBalls) * 6).toFixed(2);
+      return `Recorded target: ${Number(target)}. Runs needed: ${runsNeeded} off ${remainingBalls} balls. Required Run Rate: ${rrr}.`;
     }
     if (/run rate|runrate|crr/.test(normalized)) {
       return `The current run rate is ${stats.crr}.`;
@@ -164,95 +186,112 @@ async function answerMatchQuestion(question, balls, match) {
       return `There ${stats.totalWickets === 1 ? 'is' : 'are'} ${stats.totalWickets} wicket${stats.totalWickets === 1 ? '' : 's'} recorded.`;
     }
     if (/first.*out|first.*wicket/.test(normalized)) {
-      const firstWkt = balls.find(b => b.wicket);
+      const firstWkt = inningsBalls.find(b => b.wicket);
       return firstWkt ? `${firstWkt.batsman} was the first batter out (O${firstWkt.over}.${firstWkt.ballNumber}, bowled by ${firstWkt.bowler}).` : 'No wickets have fallen yet.';
     }
-    if (/required run rate|rrr|runs needed|needed to win|target/.test(normalized)) {
-      const target = match && match.target ? match.target : (stats.totalRuns + 120);
-      const remainingBalls = Math.max(0, 120 - (Math.floor(stats.overs) * 6 + Math.round((stats.overs % 1) * 10)));
-      const runsNeeded = Math.max(0, target - stats.totalRuns);
-      const rrr = remainingBalls > 0 ? ((runsNeeded / remainingBalls) * 6).toFixed(2) : '0.00';
-      return `Target: ${target} runs. Runs needed: ${runsNeeded} off ${remainingBalls} balls. Required Run Rate (RRR): ${rrr}. Current Run Rate (CRR): ${stats.crr}.`;
-    }
     if (/projected score|projection|predict score/.test(normalized)) {
-      const proj = (parseFloat(stats.crr) * 20).toFixed(0);
-      return `At the current run rate of ${stats.crr}, the projected score for 20 overs is approximately ${proj} runs.`;
+      const recordedOversLimit = match?.oversLimit;
+      const oversLimit = Number(recordedOversLimit);
+      if (recordedOversLimit === undefined || recordedOversLimit === null
+        || !Number.isFinite(oversLimit) || oversLimit <= 0 || inningsBalls.filter((ball) => ball.isLegal).length === 0) {
+        return refusal();
+      }
+      const projected = (Number(stats.crr) * oversLimit).toFixed(0);
+      return `At the recorded current run rate of ${stats.crr}, the estimated score at ${oversLimit} overs is ${projected}.`;
     }
   }
 
-  // 2. If no balls bowled yet but we asked a statistical question
-  if (Array.isArray(balls) && balls.length === 0 && (normalized.includes('runs') || normalized.includes('score') || normalized.includes('wicket') || normalized.includes('rate'))) {
-    return "I don't have that information yet — no balls have been bowled.";
+  const scorecard = match?.providerScorecard;
+  const hasProviderScore = scorecard
+    && scorecard.runs !== undefined
+    && scorecard.runs !== null
+    && Number.isFinite(Number(scorecard.runs));
+  if (hasProviderScore) {
+    if (/\bscore\b|total runs|current score/.test(normalized)) {
+      const hasWickets = scorecard.wickets !== undefined
+        && scorecard.wickets !== null
+        && Number.isFinite(Number(scorecard.wickets));
+      const score = hasWickets ? `${scorecard.runs}/${scorecard.wickets}` : `${scorecard.runs} runs`;
+      const overs = scorecard.overs === undefined || scorecard.overs === null
+        ? ''
+        : ` in ${scorecard.overs} overs`;
+      return `The recorded score is ${score}${overs}.`;
+    }
+    if (/run rate|runrate|crr/.test(normalized)
+      && scorecard.runRate !== undefined
+      && scorecard.runRate !== null
+      && Number.isFinite(Number(scorecard.runRate))) {
+      return `The recorded current run rate is ${Number(scorecard.runRate).toFixed(2)}.`;
+    }
+    if (/wicket/.test(normalized)
+      && scorecard.wickets !== undefined
+      && scorecard.wickets !== null
+      && Number.isFinite(Number(scorecard.wickets))) {
+      return `${scorecard.wickets} wicket${Number(scorecard.wickets) === 1 ? '' : 's'} are recorded.`;
+    }
   }
 
-  // 3. Fallback to match object info if available
-  if (match) {
-    if (/status/i.test(normalized)) {
-      const statusText = match.statusText || match.status || 'Live';
-      const scores = match.score ? (typeof match.score === 'string' ? match.score : JSON.stringify(match.score)) : 'Scores updating soon';
-      return `Match Status: ${statusText}.\nScore: ${scores}`;
-    }
-    if (/total runs|current score\b/i.test(normalized)) {
-      const statusText = match.statusText || match.status || 'Live';
-      const scores = match.score ? (typeof match.score === 'string' ? match.score : JSON.stringify(match.score)) : 'Scores updating soon';
-      return `Match Status: ${statusText}.\nScore: ${scores}`;
-    }
-    if (/teams|who is playing|playing/i.test(normalized)) {
-      const t1 = match.teams?.local?.name || match.localTeam || 'Team A';
-      const t2 = match.teams?.visitor?.name || match.visitorTeam || 'Team B';
-      return `This match is between ${t1} and ${t2}. Series: ${match.name || 'Live Match'}`;
-    }
+  if (/status/.test(normalized) && match?.status) {
+    return `The recorded match status is ${match.status}.`;
+  }
+  if (/teams|who is playing|playing/.test(normalized)) {
+    const first = match?.teams?.local?.name || match?.localTeam;
+    const second = match?.teams?.visitor?.name || match?.visitorTeam;
+    if (first && second) return `This match is between ${first} and ${second}.`;
   }
 
-  if (!balls || balls.length === 0) {
-    return "I don't have that information yet — no balls have been bowled.";
-  }
+  return refusal();
+}
 
-  return "I don't have that information.";
+function isKnownAbusive(text) {
+  const key = String(text || '').trim().toLowerCase();
+  const normalized = key.replace(/[^a-z0-9]/g, '');
+  return /(idiot|stupid|moron|filthy|fuck|shit|bitch|bastard|asshole|dick|pussy|cunt|slut|wanker|twat|kill.?yourself|kys|go.?die|i.?hope.?you.?die|worthless|trash|loser|hate.?you|shut.?up.?idiot|retard|dumb.?ass|jack.?off)/i.test(normalized)
+    || /\b(idiot|stupid|moron|filthy|fuck|shit|bitch|bastard|asshole|dick|pussy|cunt|slut|wanker|twat|retard|dumbass)\b/i.test(key)
+    || /f\*+\s*you|f\*k|s\*+t|b\*+tch|a\*\*hole|s\.h\.i\.t|f\*\*\*\s*you/i.test(key);
+}
+
+function moderateDeterministically(text) {
+  const key = String(text || '').trim().toLowerCase();
+  if (!key) return true;
+  if (isKnownAbusive(key)) return false;
+  return true;
+}
+
+function cacheModeration(key, result) {
+  if (moderationCache.size >= MODERATION_CACHE_MAX) {
+    moderationCache.delete(moderationCache.keys().next().value);
+  }
+  moderationCache.set(key, result);
+  return result;
 }
 
 async function moderateChat(text) {
   const key = String(text || '').trim().toLowerCase();
-  if (moderationCache.has(key)) {
-    return moderationCache.get(key);
-  }
-
-  // Fail closed for a small, explicit abuse vocabulary when an LLM is absent.
-  // This protects the required moderation path without claiming semantic AI coverage.
-  const normalized = key.replace(/[^a-z0-9]/g, '');
-  const localAbuse = /(idiot|stupid|moron|filthy|fuck|shit|bitch|bastard|asshole|dick|pussy|cunt|slut|wanker|twat|kill.?yourself|kys|go.?die|i.?hope.?you.?die|worthless|trash|loser|hate.?you|shut.?up.?idiot|retard|dumb.?ass|jack.?off)/i.test(normalized)
-    || /\b(idiot|stupid|moron|filthy|fuck|shit|bitch|bastard|asshole|dick|pussy|cunt|slut|wanker|twat|retard|dumbass)\b/i.test(key)
-    // Obfuscated variants (stars/dots inserted between letters).
-    || /f\*+\s*you|f\*k|s\*+t|b\*+tch|a\*\*hole|s\.h\.i\.t|f\*\*\*\s*you/i.test(key);
-  if (localAbuse) {
-    moderationCache.set(key, false);
-    return false;
-  }
-  if (!NVIDIA_CONFIG.apiKey) {
-    moderationCache.set(key, true);
-    return true;
-  }
+  if (moderationCache.has(key)) return moderationCache.get(key);
+  if (isKnownAbusive(key)) return cacheModeration(key, false);
+  if (!NVIDIA_CONFIG.apiKey) return cacheModeration(key, moderateDeterministically(key));
 
   const prompt = `
-Classify this cricket fan chat message as ABUSE or CLEAN.
-Output ONLY one word: ABUSE or CLEAN.
+Classify whether this fan chat message contains clear, explicit abuse: targeted harassment,
+insults, slurs, threats, or profanity directed at someone.
+Ordinary questions, greetings, cricket banter, disagreement, off-topic conversation,
+and messages in any language are CLEAN. Do not infer abuse from unfamiliar words or
+from the message not being about cricket. Output only ABUSE or CLEAN.
 
-Message: "${text}"
+Message (JSON string): ${JSON.stringify(text)}
   `.trim();
 
   const result = await callLlm(prompt, {
-    maxTokens: 256,
+    maxTokens: 32,
     temperature: 0,
     systemPrompt: 'You are a strict chat moderator. Reply only ABUSE or CLEAN.',
   });
 
-  const allowed = !result.toUpperCase().includes('ABUSE');
-  if (moderationCache.size >= MODERATION_CACHE_MAX) {
-    const firstKey = moderationCache.keys().next().value;
-    moderationCache.delete(firstKey);
-  }
-  moderationCache.set(key, allowed);
-  return allowed;
+  const classification = typeof result === 'string' ? result.trim().toUpperCase() : '';
+  if (classification === 'ABUSE') return cacheModeration(key, false);
+  if (classification === 'CLEAN') return cacheModeration(key, true);
+  return cacheModeration(key, moderateDeterministically(key));
 }
 
 async function generateInningsSummary(balls) {
@@ -261,25 +300,14 @@ async function generateInningsSummary(balls) {
   }
 
   const stats = computeMatchStats(balls);
-  if (!NVIDIA_CONFIG.apiKey) {
-    return [
-      `• ${stats.totalRuns}/${stats.totalWickets} from ${stats.overs} overs at ${stats.crr} runs per over.`,
-      `• Boundaries recorded: ${stats.fours} fours and ${stats.sixes} sixes.`,
-      `• Leading batting record: ${stats.battingSummary.split('; ')[0]}.`,
-    ].join('\n');
-  }
-
-  const prompt = `
-Based ONLY on the verified innings stats below, write 3 punchy broadcast-style bullet highlights.
-Output exactly 3 bullet points starting with "•".
-
-Score: ${stats.totalRuns}/${stats.totalWickets} in ${stats.overs} overs (CRR ${stats.crr})
-Boundaries: ${stats.fours} fours, ${stats.sixes} sixes
-Batting: ${stats.battingSummary}
-Bowling: ${stats.bowlingSummary}
-  `.trim();
-
-  return callLlm(prompt, { maxTokens: 512, temperature: 0.5 });
+  const topBatter = stats.battingSummary === 'No batting data yet'
+    ? 'No batter names are recorded'
+    : stats.battingSummary.split('; ')[0];
+  return [
+    `• The innings recorded ${stats.totalRuns}/${stats.totalWickets} from ${stats.overs} overs.`,
+    `• The delivery log contains ${stats.fours} fours and ${stats.sixes} sixes.`,
+    `• Leading batter in recorded deliveries: ${topBatter}.`,
+  ].join('\n');
 }
 
 module.exports = {

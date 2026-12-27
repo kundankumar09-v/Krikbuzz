@@ -53,12 +53,16 @@ npm start
 
 Backend runs on `http://localhost:8080`.
 
-`npm run dev` starts only the backend; it does not start Redis. For local
-development, start Redis from the repository root with:
+`npm run dev` starts only the backend; it does not start Redis. Start Docker
+Desktop first, then start Redis from the repository root with:
 
 ```bash
 docker compose up -d redis
 ```
+
+Starting only Redis does not require the root `.env`; starting the full
+container stack requires a root `.env` with a `JWT_SECRET` of at least 32
+characters. The backend validates that secret before serving requests.
 
 The backend connects to `redis://localhost:6379` by default and retries if
 Redis starts later. Without Redis, single-instance chat and WebSocket traffic
@@ -69,15 +73,16 @@ Docker Compose reads its substitutions from the repository-root `.env`, not
 provider keys there before starting the full stack.
 
 Live fixtures and ball-by-ball updates use SportMonks Cricket. Set
-`SPORTMONKS_API_TOKEN` in `backend/.env`; the backend polls the selected live
-fixture every 15 seconds by default. The match centre also lists upcoming
-fixtures for the next 7 days when available. Without a token, it reports that
-live data is not configured rather than showing generated demo data.
-Only fixtures reported as in progress are selectable. The scorecard uses the
-provider's current innings score when available; it does not substitute
-simulated scores if the provider has no verified score.
-Set `LIVE_DATA_PROVIDER=simulator` only when you intentionally want the demo
-simulator.
+`SPORTMONKS_API_TOKEN` in `backend/.env`; the backend polls a selected live
+fixture every 15 seconds by default. Only fixtures reported as in progress are
+selectable, and provider scorecards are shown only when verified score data is
+available.
+
+Every backend startup also creates or repairs the persistent `demo` match and
+starts its clearly labeled simulator, independently of the live-provider
+configuration. The demo is generated data, not a real fixture. If no real live
+fixture is available, the match centre shows the demo rather than implying its
+scores are provider data. Real provider integration remains optional.
 
 ## Frontend Setup
 
@@ -124,8 +129,8 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 - Replay via `GET /balls?since=<seq>`
 
 ### M3 - Realtime
-- WebSocket fan-out at `/ws` — every ball to every connected fan within 1 second
-- Reconnecting clients send `since=<seq>` and receive missed balls in order before live ones
+- Authenticated WebSocket at `/ws`; reconnect with `since=<seq>` to replay missed balls in order before live events
+- Redis Pub/Sub relays live events between instances and suppresses self-published duplicates
 - Native `ws` library for WebSocket server
 
 ### M4 - Predictions
@@ -137,13 +142,14 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 
 ### M5 - Fan Chat
 - Real-time chat per match via WebSocket broadcast
-- Rate limit: 5 messages per 10 seconds per user (in-memory tracker)
-- AI moderation via NVIDIA NIM — abuse blocked with HTTP 422/429
+- Match history reloads on match selection; incoming chat events are scoped to their match
+- Rate limit: 5 messages per 10 seconds per user using Redis with an in-memory fallback
+- Abuse is rejected with HTTP 422; rate-limit violations return HTTP 429
 
 ### M6 - AI Features
 - **Ball commentary:** One line per ball, generated asynchronously (non-blocking) from ball data only
 - **Ask the match:** Grounded Q&A using actual stored data; refuses to answer if data is insufficient
-- **Moderation:** AI classifies chat messages as ABUSE or CLEAN
+- **Moderation:** AI classifies chat messages as ABUSE or CLEAN; when unavailable, deterministic checks block explicit abuse without rejecting ordinary or off-topic conversation
 - Provider: NVIDIA NIM (configurable model)
 
 ### M7 - Product Quality
@@ -152,101 +158,74 @@ Frontend runs on `http://localhost:5173` and proxies API requests to `http://loc
 - Keyboard navigation and ARIA-friendly components
 
 ### G2 - Innings Summary
-- AI-generated 3-bullet highlight summary when an innings ends
+- Three deterministic, delivery-grounded highlights when requested
 - Endpoint: `POST /api/matches/:id/innings-summary`
 
-## Ball Simulator
+## Always-live demo
 
-The generated demo simulator is opt-in with `LIVE_DATA_PROVIDER=simulator`.
-Normal startup uses the configured live data provider and does not generate
-synthetic balls.
+On normal backend startup, a persistent match with `_id: "demo"` is created or
+repaired to `LIVE`, then the simulator starts automatically. It persists an
+initial ball and continues to persist and broadcast deliveries at intervals of
+no more than three seconds. The match is explicitly marked as simulator data;
+provider-backed fixtures remain separate and optional.
 
 ## Testing
 
 ```bash
 cd backend
-npm test
+npm test -- --runInBand
 ```
 
-Uses Jest + Supertest + mongodb-memory-server for integration tests.
+Uses Jest + Supertest + mongodb-memory-server for integration tests. Redis
+behavior is covered with isolated in-memory test doubles, so backend tests do
+not require a shared Redis service.
 
-### Recent Fixes
+Frontend Playwright tests are self-contained and mock their API calls:
 
-| Issue | Fix | Location |
-|-------|-----|----------|
-| **Pub/sub test mode** | Redis clients initialized only in non-test mode (`NODE_ENV !== 'test'`), preventing `pubClient`/`subClient` undefined errors | `src/services/pubsub.js` lines 15-21 |
-| **Rate limiter distributed test** | Added `BUS.clients = []; BUS.store = new Map();` in `beforeAll()` for instance isolation across `jest.resetModules()` calls | `rateLimiter-distributed.test.js` lines 77-85 |
-| **Test teardown** | `pubsub.close()` and `rateLimiter.close()` cleanly disconnect all Redis clients; `--forceExit` may no longer be required | `src/services/pubsub.js`, `src/middleware/rateLimiter.js` |
-| **Conditional Redis init** | Redis clients created only when `NODE_ENV !== 'test'` | `src/services/pubsub.js` lines 15-21 |
+```bash
+cd frontend
+npm test
+npm run build
+```
 
-### Test Infrastructure Details
+Playwright runs the E2E suite in Mobile Chrome and Desktop Chrome. Install the
+Playwright browsers or set `CHROME_EXECUTABLE_PATH` to a local Chrome binary.
 
-#### Pub/Sub Tests (`src/test/pubsub.test.js`)
-- Test mode exports mock functions preventing `pubClient`/`subClient` undefined errors
-- `redisReady` flag checks both `redisClient.status === 'ready'` and `!useMemoryFallback`
-- Tests validate clean teardown without `--forceExit` requirement
-- Conditional Redis initialization ensures mocks are used only in test environment
+## Scaling limits and 100,000 fans
 
-#### Distributed Rate Limiting Tests (`src/test/rateLimiter-distributed.test.js`)
-- Requires `BUS.clients = []; BUS.store = new Map();` inside `beforeAll()` for instance isolation
-- Shared `__KB_RATE_LIMITER_REDIS__` bus persists state across `jest.resetModules()` calls
-- Without bus reset, counters from previous test runs leak into subsequent tests
-- Fix ensures each test file starts with a clean bus state
+The current WebSocket design is intended for a modest number of fans per
+application instance: each process keeps its connected sockets in memory and
+fans out every event locally, while Redis Pub/Sub relays events to other
+instances. Fan-out work is proportional to the number of connected sockets on
+each receiving instance. Redis Pub/Sub is transient, so MongoDB ball replay is
+the recovery path for missed ball events; chat delivery is not a durable queue.
 
-### Pub/Sub Lifecycle
-
-1. **App Start**: Check for `REDIS_URL` environment variable
-2. **Redis Available**: Initialize `pubClient` and `subClient` with IORedis
-3. **No Redis**: Run in memory mode (`useMemoryFallback = true`)
-4. **'ready' event**: Set `redisReady` flag when both clients are connected
-5. **Message Flow**: `publish()` → Redis Channel → `subscribe()` handlers
-6. **Self-filtering**: Messages are dropped if `sourceInstance === INSTANCE_ID`
-7. **Teardown**: `close()` disconnects all Redis clients cleanly
-
-### Rate Limiting Algorithm
-
-#### Redis ZSET Mode (Preferred)
-- Uses Redis ZSET (`rate:chat:{userId}`) with scores as timestamps
-- `ZREMRANGEBYSCORE` removes expired entries before counting
-- `ZCARD` counts remaining messages in window
-- `ZADD` adds new timestamp for current message
-- `EXPIRE` sets TTL on the key
-
-#### Memory Fallback Mode
-- In-memory tracker when Redis unavailable
-- Rate limit: 5 messages per 10 seconds per user
-- Used for chat messages and WebSocket broadcast
-- Falls back gracefully when Redis connection fails
-
-### API Contract - Key Endpoints
-
-| Endpoint | Method | Auth | Description |
-|----------|--------|------|-------------|
-| `GET /api/health` | GET | Public | Health check → `{ "status": "ok" }` |
-| `POST /api/matches/:id/chat` | POST | Bearer (FAN) | `{text}` - rate limited, AI moderated |
-| `WS /ws?matchId=<id>&since=<seq>&token=<jwt>` | WS | Token in query | Real-time ball feed with replay |
-| `POST /api/matches/:id/predictions` | POST | Bearer (FAN) | `{innings, over, bucket}` |
-| `GET /api/matches/:id/predictions?innings=&over=` | GET | Bearer | User's predictions for an over |
+This repository does not include a benchmark proving 100,000 concurrent fans.
+That scale requires load testing and likely dedicated WebSocket gateway pools,
+bounded per-client send queues/backpressure, Redis channel partitioning or a
+durable stream, horizontally scaled Redis, connection-aware load balancing,
+and monitoring for event-loop lag and slow clients. Validate the one-second
+fan-out target under the intended deployment before making a capacity claim.
 
 ### Environment Variables
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `REDIS_URL` | Yes (for pub/sub) | `redis://localhost:6379` | Redis connection string |
-| `NODE_ENV` | Yes | `development` | `test` mode enables mock clients |
-| `INSTANCE_ID` | Yes (multi-instance) | auto-generated | Unique identifier per instance |
+| `REDIS_URL` | No (recommended for multi-instance) | `redis://localhost:6379` | Redis Pub/Sub and distributed rate limiting |
+| `NODE_ENV` | No | `development` | Runtime environment |
+| `INSTANCE_ID` | No (multi-instance) | auto-generated | Unique identifier per instance |
 | `JWT_SECRET` | Yes | - | JWT token signing key (min 32 chars) |
 | `MONGODB_URI` | Yes | `mongodb://localhost:27017/krikbuzz` | MongoDB connection string |
-| `NVIDIA_API_KEY` | Yes (for AI features) | - | NVIDIA NIM API key |
-| `LIVE_DATA_PROVIDER` | No | `sportmonks` | `simulator` for demo data |
+| `NVIDIA_API_KEY` | No | - | Optional NVIDIA NIM key for AI moderation/commentary |
+| `LIVE_DATA_PROVIDER` | No | `sportmonks` | Provider for real live fixtures; does not disable the demo simulator |
 
 ### Deployment Checklist
 
 - [ ] Redis running and `REDIS_URL` configured
 - [ ] `NODE_ENV=production` for production deployments
 - [ ] `INSTANCE_ID` set for each application instance
-- [ ] `--forceExit` may no longer required due to clean teardown fixes
-- [ ] Rate limiter bus reset in `beforeAll()` for test suites
+- [ ] Run backend tests with `npm test -- --runInBand`
+- [ ] Run frontend tests with `npm test` and build with `npm run build`
 - [ ] MongoDB unique indexes for predictions
 - [ ] JWT secrets rotate regularly
 - [ ] NVIDIA NIM API key validated

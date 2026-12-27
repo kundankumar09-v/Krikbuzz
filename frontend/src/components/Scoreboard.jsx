@@ -19,28 +19,51 @@ function overChipLabel(ball) {
 
 export default function Scoreboard({ matchId, recentBalls = [] }) {
   const [scorecard, setScorecard] = useState(null)
+  const [match, setMatch] = useState(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    if (!matchId) return
+    let cancelled = false
+
+    setLoading(true)
+    setScorecard(null)
+    setMatch(null)
+
     const fetchScorecard = async () => {
-      try {
-        const res = await api.get(`/matches/${matchId}/scorecard`)
-        setScorecard(res.data)
-      } catch (err) {
-        console.error('Scoreboard fetch failed', err)
-      } finally {
-        setLoading(false)
+      const [scoreResult, matchResult] = await Promise.allSettled([
+        api.get(`/matches/${matchId}/scorecard`),
+        api.get(`/matches/${matchId}`),
+      ])
+      if (cancelled) return
+
+      if (scoreResult.status === 'fulfilled') {
+        setScorecard(scoreResult.value.data)
+      } else {
+        console.error('Scoreboard fetch failed', scoreResult.reason)
       }
+
+      if (matchResult.status === 'fulfilled') {
+        setMatch(matchResult.value.data)
+      }
+
+      setLoading(false)
     }
 
     fetchScorecard()
     const timer = setInterval(fetchScorecard, 3000)
-    return () => clearInterval(timer)
+    const handleBall = () => fetchScorecard()
+    window.addEventListener('krikbuzz-ball', handleBall)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      window.removeEventListener('krikbuzz-ball', handleBall)
+    }
   }, [matchId])
 
   if (loading) {
     return (
-      <div data-testid="scoreboard" className="card">
+      <div data-testid="scoreboard" className="glass-card">
         <div className="flex justify-between items-center mb-4">
           <div className="h-4 w-28 rounded bg-white/10 animate-pulse" />
           <div className="h-6 w-16 rounded-full bg-white/10 animate-pulse" />
@@ -56,22 +79,77 @@ export default function Scoreboard({ matchId, recentBalls = [] }) {
 
   if (!scorecard) {
     return (
-      <div className="card">
+      <div data-testid="scoreboard" className="glass-card">
         <h2 className="card-title mb-2">Scorecard</h2>
         <p className="text-white/50 text-sm">No match data available yet.</p>
       </div>
     )
   }
 
+  if (!scorecard.scorecardAvailable) {
+    return (
+      <div data-testid="scoreboard" className="glass-card">
+        <h2 className="card-title mb-2">Live scorecard</h2>
+        <p className="text-white/50 text-sm">
+          Waiting for a verified score from the live cricket data provider.
+        </p>
+      </div>
+    )
+  }
+
+  const isSimulator = scorecard.dataSource === 'simulator'
+  const statusText = String(
+    scorecard.status || scorecard.matchStatus || match?.status || scorecard.providerStatus || ''
+  )
+  const formatText = String(match?.format || match?.matchType || scorecard.format || '')
+  const defaultMaxOvers = /odi/i.test(formatText) ? 50 : /test/i.test(formatText) ? null : 20
+  const maxOvers =
+    Number(scorecard.totalOvers || scorecard.maxOvers || match?.totalOvers || match?.maxOvers) ||
+    defaultMaxOvers
+  const oversValue = Number(formatOvers(scorecard.overs))
+
+  const isCompleted =
+    Boolean(scorecard.isCompleted || scorecard.matchEnded || match?.isCompleted) ||
+    /end|complet|result|final|finish|won|tie|draw|abandon|cancel/i.test(statusText) ||
+    (maxOvers != null &&
+      Number(scorecard.currentInnings) === 2 &&
+      Number.isFinite(oversValue) &&
+      oversValue >= maxOvers)
+
+  const badgeLabel = isCompleted
+    ? isSimulator
+      ? 'Demo • Done'
+      : 'Completed'
+    : isSimulator
+      ? 'Demo'
+      : scorecard.providerStatus === 'lagging'
+        ? 'Delayed'
+        : 'Live'
+
+  const badgeClass = isCompleted
+    ? 'border-white/20 text-white/70 bg-white/5'
+    : isSimulator
+      ? 'border-amber-400/30 text-amber-300'
+      : ''
+
+  const dotClass = isCompleted
+    ? 'bg-slate-400'
+    : isSimulator
+      ? 'bg-amber-400'
+      : 'bg-emerald-400 live-dot'
+
   const thisOverBalls = recentBalls
     .filter((b) => b.innings === scorecard.currentInnings && b.over === scorecard.currentOver)
     .sort((a, b) => a.seq - b.seq)
     .slice(-10)
 
+  const isMissingProviderBalls =
+    !isSimulator && Number(scorecard.ballsInCurrentOver) > 0 && thisOverBalls.length === 0
+
   return (
     <div
       data-testid="scoreboard"
-      aria-label="Live scorecard"
+      aria-label={isCompleted ? 'Final scorecard' : 'Live scorecard'}
       className="glass-card relative overflow-hidden animate-slide-up"
     >
       {/* Subtle broadcast accent line */}
@@ -79,15 +157,17 @@ export default function Scoreboard({ matchId, recentBalls = [] }) {
 
       <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
         <div className="flex items-center gap-2.5">
-          <h2 className="card-title">Live Scorecard</h2>
+          <h2 className="card-title">
+            {isSimulator ? 'Simulated Scorecard' : isCompleted ? 'Final Scorecard' : 'Live Scorecard'}
+          </h2>
           <span className="text-xs text-white/45">•</span>
           <span className="text-xs font-medium text-emerald-200/80">
             Innings {scorecard.currentInnings} • Over {scorecard.currentOver}
           </span>
         </div>
-        <span className="live-badge">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 live-dot" />
-          Live
+        <span className={`live-badge ${badgeClass}`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
+          {badgeLabel}
         </span>
       </div>
 
@@ -144,7 +224,13 @@ export default function Scoreboard({ matchId, recentBalls = [] }) {
             Over {scorecard.currentOver}:
           </span>
           {thisOverBalls.length === 0 ? (
-            <span className="text-xs text-white/40 italic">Waiting for first delivery...</span>
+            <span className="text-xs text-white/40 italic">
+              {isCompleted
+                ? 'Match complete — no deliveries recorded for this over.'
+                : isMissingProviderBalls
+                  ? 'Score synced — ball-by-ball details unavailable from provider.'
+                  : 'Waiting for first delivery...'}
+            </span>
           ) : (
             thisOverBalls.map((ball) => (
               <span

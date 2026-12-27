@@ -12,6 +12,7 @@ export default defineConfig({
   ],
   use: {
     baseURL: 'http://localhost:5173',
+    serviceWorkers: 'block',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     // Use a locally installed Chrome when Playwright's managed browser cache

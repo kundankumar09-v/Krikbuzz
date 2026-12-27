@@ -46,6 +46,13 @@ describe('SportmonksProvider', () => {
       name: 'England vs New Zealand',
       status: 'LIVE',
       score: 'New Zealand 135/0 (34.2 ov)',
+      scorecard: expect.objectContaining({
+        runs: 135,
+        wickets: 0,
+        overs: 34.2,
+        currentOver: 34,
+        ballsInCurrentOver: 2,
+      }),
     })]);
     expect(get).toHaveBeenCalledWith('/livescores', {
       params: { include: 'localteam,visitorteam,runs' },

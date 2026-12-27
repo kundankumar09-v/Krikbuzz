@@ -23,13 +23,24 @@ export class MatchWebSocket {
   }
 
   buildUrl() {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const host = import.meta.env.DEV ? '127.0.0.1:8080' : window.location.host
+    const configuredWsUrl = import.meta.env?.VITE_WS_URL
     const params = new URLSearchParams({
       matchId: this.matchId,
       since: String(this.since || 0),
       token: this.getToken(),
     })
+
+    if (configuredWsUrl) {
+      return `${configuredWsUrl.replace(/\/+$/, '')}?${params.toString()}`
+    }
+
+    const isLocalhost = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+    if (!isLocalhost) {
+      return null
+    }
+
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const host = window.location.host
     return `${protocol}//${host}/ws?${params.toString()}`
   }
 
@@ -37,6 +48,10 @@ export class MatchWebSocket {
     if (this.closed) return
 
     const url = this.buildUrl()
+    if (!url) {
+      // Vercel cannot host WebSockets; HTTP polling keeps scores updated.
+      return
+    }
 
     try {
       this.ws = new WebSocket(url)
@@ -77,7 +92,6 @@ export class MatchWebSocket {
         this.ws = null
         this.stopHeartbeat()
         this.onClose?.()
-        // Never reconnect on auth failures — retrying cannot succeed without a valid session.
         if (this.closed) return
         if (event.code === 4000 || event.code === 4001) {
           const err = new Error('Authentication required to connect. Please log in again.')
@@ -104,7 +118,6 @@ export class MatchWebSocket {
       return
     }
     this.reconnectAttempts += 1
-    // Exponential backoff: 1s, 2s, 4s, 8s... capped at 30s
     const delayMs = Math.min(1000 * Math.pow(2, this.reconnectAttempts - 1), 30000)
     this.reconnectTimeout = setTimeout(() => {
       this.connect()

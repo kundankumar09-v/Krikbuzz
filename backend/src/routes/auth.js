@@ -2,7 +2,38 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
+const { rateLimitChat: rateLimitAuth, MAX_MESSAGES, WINDOW_MS } = '../middleware/rateLimiter';
 const { generateToken } = require('../config/jwt');
+
+// Rate limiting for auth routes (5 attempts per 10s window) using IP-based tracking
+let authAttempts = new Map();
+
+function checkAuthRateLimit(ip, maxAttempts = 5, windowMs = WINDOW_MS) {
+  const now = Date.now();
+  const timestamps = authAttempts.get(ip) || [];
+  const valid = timestamps.filter(t => now - t < windowMs);
+  if (valid.length >= maxAttempts) return false;
+  valid.push(now);
+  authAttempts.set(ip, valid);
+  return true;
+}
+
+// Apply rate limiting to signup and login routes
+router.post('/signup', (req, res, next) => {
+  const ip = req.ip || 'unknown';
+  if (!checkAuthRateLimit(ip)) {
+    return res.status(429).json({ error: 'Too many signup attempts. Max 5 per 10 seconds.' });
+  }
+  next();
+});
+
+router.post('/login', (req, res, next) => {
+  const ip = req.ip || 'unknown';
+  if (!checkAuthRateLimit(ip)) {
+    return res.status(429).json({ error: 'Too many login attempts. Max 5 per 10 seconds.' });
+  }
+  next();
+});
 
 // Signup
 router.post('/signup', async (req, res) => {

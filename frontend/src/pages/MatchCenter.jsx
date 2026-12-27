@@ -33,22 +33,36 @@ export default function MatchCenter() {
   const [summary, setSummary] = useState('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [mobileTab, setMobileTab] = useState('match')
-  const [notificationEnabled, setNotificationEnabled] = useState(false)
+  const supportsNotifications = typeof window !== 'undefined' && 'Notification' in window
+  const [notificationEnabled, setNotificationEnabled] = useState(
+    () => supportsNotifications && Notification.permission === 'granted'
+  )
+  const usingDemoFallback = matchId === 'demo' && liveMatches.length === 0
+  const wsEnabled =
+    Boolean(import.meta.env?.VITE_WS_URL) ||
+    (typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname))
 
-  // Request notification permission for wicket push alerts (bonus)
-  useEffect(() => {
-    if (!user || notificationEnabled) return
-    if (!('Notification' in window)) return
-    if (Notification.permission === 'granted') {
-      setNotificationEnabled(true)
+  const toggleWicketNotifications = async () => {
+    if (notificationEnabled) {
+      setNotificationEnabled(false)
       return
     }
-    if (Notification.permission === 'default') {
-      Notification.requestPermission().then((perm) => {
-        if (perm === 'granted') setNotificationEnabled(true)
-      })
+    if (!supportsNotifications) return
+
+    try {
+      const permission = Notification.permission === 'default'
+        ? await Notification.requestPermission()
+        : Notification.permission
+      if (permission === 'granted') {
+        setNotificationEnabled(true)
+      } else {
+        toast.error('Wicket notifications were not enabled.')
+      }
+    } catch (err) {
+      console.error('Notification permission request failed:', err)
+      toast.error('Could not enable wicket notifications.')
     }
-  }, [user, notificationEnabled])
+  }
 
   const wsRef = useRef(null)
   const wsCreatedWithSeq = useRef(0)
@@ -85,12 +99,20 @@ export default function MatchCenter() {
       try {
         const response = await api.get('/live/matches')
         if (!active) return
-        setLiveMatches(response.data?.matches || [])
+        const nextLive = response.data?.matches || []
+        setLiveMatches(nextLive)
         setUpcomingMatches(response.data?.upcomingMatches || [])
-        setLiveDataError('')
+        if (response.data?.rateLimited && nextLive.length === 0) {
+          setLiveDataError('RapidAPI limit reached — showing the demo simulator instead.')
+        } else {
+          setLiveDataError('')
+        }
       } catch (err) {
         if (!active) return
-        setLiveDataError(err.response?.data?.error || 'Could not load live matches.')
+        setLiveMatches([])
+        setUpcomingMatches([])
+        setMatchId((current) => current || 'demo')
+        setLiveDataError(err.response?.data?.error || 'Live fixtures are unavailable; showing the demo match instead.')
       } finally {
         if (active) setLiveMatchesLoading(false)
       }
@@ -113,8 +135,7 @@ export default function MatchCenter() {
   }, [liveMatches, liveMatchesLoading, selectedFixtureId, matchId, selectLiveMatch])
 
   useEffect(() => {
-    // The live WebSocket (and every match API) requires an authenticated session.
-    if (!user || !matchId) {
+    if (!user || !matchId || !wsEnabled) {
       setWsConnected(false)
       if (wsRef.current) {
         wsRef.current.close()
@@ -140,15 +161,13 @@ export default function MatchCenter() {
         }
       },
       (chat) => {
-        window.dispatchEvent(new CustomEvent('krikbuzz-chat', { detail: chat }))
+        window.dispatchEvent(new CustomEvent('krikbuzz-chat', { detail: { ...chat, matchId } }))
       },
       (data) => {
         window.dispatchEvent(new CustomEvent('krikbuzz-prediction-scored', { detail: data }))
       },
       (err) => {
         console.error('WS error', err)
-        // Session expired or invalid → clear it and return to login so the
-        // reconnect loop (and the proxy socket errors) stops.
         if (err?.code === 'WS_AUTH_REQUIRED') {
           logout()
           return
@@ -173,25 +192,26 @@ export default function MatchCenter() {
       ws.close()
       wsRef.current = null
     }
-  }, [user, matchId, lastSeq])
+  }, [user, matchId, lastSeq, wsEnabled, logout])
 
-  // Wicket push notification (bonus)
   useEffect(() => {
     if (!notificationEnabled) return
     const handleWicket = (e) => {
       const ball = e.detail
       if (!ball || !ball.wicket) return
+      if (Notification.permission !== 'granted') {
+        setNotificationEnabled(false)
+        return
+      }
       const title = `🚨 Wicket! ${ball.batsman} out`
       const body = `${ball.bowler} takes the wicket — ${ball.runs} run${ball.runs !== 1 ? 's' : ''} on the ball.`
-      try {
-        new Notification(title, {
-          body,
-          icon: '/icon-192.svg',
-          badge: '/icon-192.svg',
-          tag: `wicket-${ball.seq}`,
-          renotify: true,
-        })
-      } catch {}
+      new Notification(title, {
+        body,
+        icon: '/icon-192.svg',
+        badge: '/icon-192.svg',
+        tag: `wicket-${ball.seq}`,
+        renotify: true,
+      })
     }
     window.addEventListener('krikbuzz-wicket', handleWicket)
     return () => window.removeEventListener('krikbuzz-wicket', handleWicket)
@@ -209,6 +229,8 @@ export default function MatchCenter() {
     }
   }
 
+  const connectionHealthy = wsConnected || !wsEnabled
+  const connectionLabel = wsConnected ? 'Live Connection' : !wsEnabled ? 'Auto-Sync' : 'Disconnected'
 
   return (
     <div className="min-h-screen flex flex-col bg-grid relative overflow-hidden">
@@ -218,29 +240,33 @@ export default function MatchCenter() {
 
       {/* Header */}
       <header className="sticky top-0 z-50 border-b border-white/5 bg-[#040d0b]/80 backdrop-blur-md">
-        <div className="max-w-[1440px] mx-auto h-20 px-6 flex items-center justify-between">
-          <div className="flex items-center gap-4">
+        <div className="max-w-[1440px] mx-auto min-h-[5rem] py-2.5 px-4 sm:px-6 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <Link to="/" className="flex items-center gap-3 group">
               <div className="w-10 h-10 bg-gradient-to-br from-emerald-400 to-teal-600 rounded-2xl flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform duration-300">
                 <span className="text-emerald-950 font-black text-xl">K</span>
               </div>
               <div className="hidden sm:block">
-                <h1 className="font-bold text-lg text-white">Krikbuzz <span className="text-emerald-400">Live</span></h1>
-                <p className="text-[10px] text-white/30 uppercase tracking-[0.2em] font-black">Match Centre</p>
+                <h1 className="font-bold text-lg text-white whitespace-nowrap">
+                  Krikbuzz <span className="text-emerald-400">Live</span>
+                </h1>
+                <p className="text-[10px] text-white/30 uppercase tracking-[0.2em] font-black whitespace-nowrap">
+                  Match Centre
+                </p>
               </div>
             </Link>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap justify-end min-w-0">
             <select
               aria-label="Select live match"
               value={selectedFixtureId}
               onChange={(event) => selectLiveMatch(event.target.value)}
               disabled={liveMatchesLoading || selectingMatch || liveMatches.length === 0}
-              className="input-field max-w-[260px] py-2 text-xs"
+              className="input-field min-w-[200px] sm:min-w-[260px] max-w-[340px] py-2 pr-8 text-xs truncate"
             >
               <option value="">
-                {liveMatchesLoading ? 'Loading live matches...' : 'No live matches available'}
+                {liveMatchesLoading ? 'Loading live matches...' : usingDemoFallback ? 'Demo match (simulator)' : 'No live matches available'}
               </option>
               {liveMatches.map((match) => (
                 <option key={match.id} value={match.id}>
@@ -249,22 +275,62 @@ export default function MatchCenter() {
               ))}
             </select>
 
-            <div className={`px-4 py-1.5 rounded-full border flex items-center gap-2 transition-all duration-300 ${
-              wsConnected ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
-            }`}>
-              <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.5)]'} ${wsConnected ? 'animate-pulse' : ''}`} />
-              <span className="text-[10px] font-black uppercase tracking-widest">{wsConnected ? 'Live Connection' : 'Disconnected'}</span>
+            {usingDemoFallback && (
+              <span className="hidden sm:inline whitespace-nowrap shrink-0 text-[10px] font-black uppercase tracking-widest text-amber-300">
+                Demo mode
+              </span>
+            )}
+
+            <div
+              className={`whitespace-nowrap shrink-0 px-3 py-1.5 rounded-full border flex items-center gap-2 transition-all duration-300 ${connectionHealthy
+                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                  : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+                }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${connectionHealthy
+                    ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)] animate-pulse'
+                    : 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.5)]'
+                  }`}
+              />
+              <span className="text-[10px] font-black uppercase tracking-widest">
+                {connectionLabel}
+              </span>
             </div>
 
-            <div className="h-8 w-px bg-white/5 mx-2 hidden md:block" />
+            <div className="h-8 w-px bg-white/5 hidden md:block shrink-0" />
 
-            <div className="flex items-center gap-2">
-              <div className="text-right">
-                <p className="text-[10px] text-white/40 font-bold uppercase tracking-widest">{user?.name}</p>
-                <button onClick={logout} className="text-[10px] text-emerald-400 font-bold uppercase tracking-widest hover:text-emerald-300 transition-colors">Logout</button>
-              </div>
-              <div className="w-8 h-8 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-emerald-400 font-bold text-[10px]">
-                {user?.name?.charAt(0).toUpperCase()}
+            <div className="flex items-center gap-3 shrink-0 whitespace-nowrap">
+              {supportsNotifications && (
+                <button
+                  type="button"
+                  data-testid="wicket-notification-toggle"
+                  onClick={toggleWicketNotifications}
+                  aria-pressed={notificationEnabled}
+                  aria-label={notificationEnabled ? 'Disable wicket alerts' : 'Enable wicket alerts'}
+                  className="text-[10px] text-emerald-300 font-bold uppercase tracking-widest hover:text-emerald-200 whitespace-nowrap shrink-0"
+                >
+                  {notificationEnabled ? 'Alerts on' : 'Wicket alerts'}
+                </button>
+              )}
+              <div className="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
+                <p
+                  className="hidden md:block text-[10px] text-white/40 font-bold uppercase tracking-widest max-w-[110px] truncate"
+                  title={user?.name}
+                >
+                  {user?.name}
+                </p>
+                <button
+                  type="button"
+                  data-testid="logout-button"
+                  onClick={logout}
+                  className="text-[10px] text-emerald-400 font-bold uppercase tracking-widest hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Logout
+                </button>
+                <div className="w-8 h-8 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-emerald-400 font-bold text-[10px] shrink-0">
+                  {user?.name?.charAt(0).toUpperCase()}
+                </div>
               </div>
             </div>
           </div>
@@ -285,11 +351,11 @@ export default function MatchCenter() {
                     ? 'No matches are live right now. Upcoming fixtures are listed below.'
                     : 'No live or upcoming fixtures are currently available from the provider.')}
             </p>
-            {liveDataError.includes('SPORTMONKS_API_TOKEN') && (
+            {liveDataError.includes('API_TOKEN') || liveDataError.includes('CRICKET_API_KEY') || liveDataError.includes('RAPIDAPI_KEY') ? (
               <p className="mt-3 text-xs text-white/45">
-                Add your SportMonks Cricket API token to backend/.env, then restart the backend.
+                Add the configured cricket provider API key to backend/.env, then restart the backend.
               </p>
-            )}
+            ) : null}
             {selectedFixtureId && !selectingMatch && (
               <button
                 type="button"
@@ -301,75 +367,79 @@ export default function MatchCenter() {
             )}
           </div>
         ) : (
-        <>
-        {/* Mobile Tab Switcher */}
-        <div className="lg:hidden flex p-1 rounded-2xl bg-white/5 border border-white/10 mb-6 backdrop-blur-md">
-          {['match', 'predict', 'chat'].map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setMobileTab(tab)}
-              className={`flex-1 py-3 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all ${
-                mobileTab === tab ? 'bg-emerald-500 text-emerald-950 shadow-lg' : 'text-white/40 hover:text-white'
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        {/* Desktop 2-column grid / Mobile tabbed layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_390px] gap-8 items-start">
-          {/* Primary Column: Scoreboard + Ball Feed + Summary */}
-          <div className={`space-y-8 ${mobileTab !== 'match' ? 'hidden lg:block' : 'animate-fade-in'}`}>
-            <Scoreboard matchId={matchId} recentBalls={recentBalls} />
-            
-            <div className="glass-card">
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <h2 className="card-title">Match Highlights</h2>
-                  <p className="text-white/40 text-xs font-medium">AI-powered key moments</p>
-                </div>
-                <button
-                  onClick={handleGenerateSummary}
-                  disabled={summaryLoading || !user}
-                  className="btn-secondary py-2 px-4 text-[10px] font-black tracking-widest uppercase"
-                >
-                  {!user ? 'Log in to generate summary' : summaryLoading ? 'Analyzing...' : 'Generate AI Summary'}
-                </button>
+          <>
+            {usingDemoFallback && liveDataError && (
+              <div role="status" className="mb-4 rounded-xl border border-amber-400/20 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                {liveDataError} The demo simulator is active.
               </div>
-              
-              {summary ? (
-                <div className="p-6 rounded-2xl bg-emerald-500/5 border border-emerald-500/10 text-emerald-50/90 text-sm leading-relaxed animate-slide-up">
-                  {summary}
-                </div>
-              ) : (
-                <div className="py-12 text-center border-2 border-dashed border-white/5 rounded-3xl">
-                  <p className="text-white/20 text-sm italic">Generate AI highlights to see match summary.</p>
-                </div>
-              )}
+            )}
+            {/* Mobile Tab Switcher */}
+            <div className="lg:hidden flex p-1 rounded-2xl bg-white/5 border border-white/10 mb-6 backdrop-blur-md">
+              {['match', 'predict', 'chat'].map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setMobileTab(tab)}
+                  className={`flex-1 py-3 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all ${mobileTab === tab ? 'bg-emerald-500 text-emerald-950 shadow-lg' : 'text-white/40 hover:text-white'
+                    }`}
+                >
+                  {tab}
+                </button>
+              ))}
             </div>
 
-            <BallFeed
-              matchId={matchId}
-              lastSeq={lastSeq}
-              setLastSeq={setLastSeq}
-              onBallsChange={handleBallsChange}
-            />
-          </div>
+            {/* Desktop 2-column grid / Mobile tabbed layout */}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_390px] gap-8 items-start">
+              {/* Primary Column: Scoreboard + Ball Feed + Summary */}
+              <div className={`space-y-8 ${mobileTab !== 'match' ? 'hidden lg:block' : 'animate-fade-in'}`}>
+                <Scoreboard matchId={matchId} recentBalls={recentBalls} />
 
-          {/* Right Sidebar: Predictions, Leaderboard, Chat, Ask AI */}
-          <aside className={`space-y-8 lg:sticky lg:top-28 h-fit ${mobileTab === 'match' ? 'hidden lg:block' : 'animate-fade-in'}`}>
-            <div className={`${mobileTab === 'chat' ? 'hidden lg:block' : ''} space-y-8`}>
-              <PredictionBox matchId={matchId} user={user} />
-              <Leaderboard matchId={matchId} />
+                <div className="glass-card">
+                  <div className="flex items-center justify-between mb-6">
+                    <div>
+                      <h2 className="card-title">Match Highlights</h2>
+                      <p className="text-white/40 text-xs font-medium">AI-powered key moments</p>
+                    </div>
+                    <button
+                      onClick={handleGenerateSummary}
+                      disabled={summaryLoading || !user}
+                      className="btn-secondary py-2 px-4 text-[10px] font-black tracking-widest uppercase"
+                    >
+                      {!user ? 'Log in to generate summary' : summaryLoading ? 'Analyzing...' : 'Generate AI Summary'}
+                    </button>
+                  </div>
+
+                  {summary ? (
+                    <div className="p-6 rounded-2xl bg-emerald-500/5 border border-emerald-500/10 text-emerald-50/90 text-sm leading-relaxed animate-slide-up">
+                      {summary}
+                    </div>
+                  ) : (
+                    <div className="py-12 text-center border-2 border-dashed border-white/5 rounded-3xl">
+                      <p className="text-white/20 text-sm italic">Generate AI highlights to see match summary.</p>
+                    </div>
+                  )}
+                </div>
+
+                <BallFeed
+                  matchId={matchId}
+                  lastSeq={lastSeq}
+                  setLastSeq={setLastSeq}
+                  onBallsChange={handleBallsChange}
+                />
+              </div>
+
+              {/* Right Sidebar: Predictions, Leaderboard, Chat, Ask AI */}
+              <aside className={`space-y-8 lg:sticky lg:top-28 h-fit ${mobileTab === 'match' ? 'hidden lg:block' : 'animate-fade-in'}`}>
+                <div className={`${mobileTab === 'chat' ? 'hidden lg:block' : ''} space-y-8`}>
+                  <PredictionBox matchId={matchId} user={user} />
+                  <Leaderboard matchId={matchId} />
+                </div>
+                <div className={`${mobileTab === 'predict' ? 'hidden lg:block' : ''} space-y-8`}>
+                  <ChatBox matchId={matchId} user={user} />
+                  <AskTheMatch matchId={matchId} />
+                </div>
+              </aside>
             </div>
-            <div className={`${mobileTab === 'predict' ? 'hidden lg:block' : ''} space-y-8`}>
-              <ChatBox matchId={matchId} user={user} />
-              <AskTheMatch matchId={matchId} />
-            </div>
-          </aside>
-        </div>
-        </>
+          </>
         )}
         {upcomingMatches.length > 0 && (
           <section className="glass-card mt-8" aria-labelledby="upcoming-fixtures-title">
